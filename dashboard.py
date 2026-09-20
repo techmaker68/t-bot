@@ -1,0 +1,254 @@
+"""
+dashboard.py — a simple local web UI for the bot.
+
+Run:  python dashboard.py
+Then open the printed address (http://127.0.0.1:5000) in your browser.
+
+Shows: account + config, live price/trend, the open basket and its P&L, and a
+scrolling log. Buttons: START the engine, and a big red KILL SWITCH that stops
+it (and closes the basket if not in dry-run).
+
+This UI is local-only (binds to 127.0.0.1) — it is not exposed to the internet.
+"""
+
+import threading
+from collections import deque
+
+from flask import Flask, jsonify, render_template_string
+
+import config
+from engine import TradingEngine
+
+app = Flask(__name__)
+
+# Shared state between the web requests and the bot thread.
+LOGS = deque(maxlen=400)          # recent log lines for the UI
+_engine = None                    # current TradingEngine instance
+_thread = None                    # thread running the engine loop
+_lock = threading.Lock()
+
+
+def _log_sink(line):
+    LOGS.append(line)
+    print(line, flush=True)       # also echo to the console running the server
+
+
+def _is_running():
+    return _thread is not None and _thread.is_alive()
+
+
+PAGE = """
+<!doctype html><html><head><meta charset="utf-8">
+<title>XAU/USD Basket Scalper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0e1116; --panel:#171b22; --line:#262c36; --txt:#e6e9ef;
+          --muted:#8b93a1; --green:#3fb950; --red:#f85149; --blue:#58a6ff;
+          --amber:#d29922; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line);
+           display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:16px; margin:0; }
+  .pill { padding:2px 10px; border-radius:999px; font-size:12px;
+          border:1px solid var(--line); }
+  .on { color:var(--green); border-color:var(--green); }
+  .off { color:var(--muted); }
+  .wrap { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:16px;
+          max-width:1100px; margin:0 auto; }
+  @media (max-width:760px){ .wrap{ grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:14px 16px; }
+  .panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em;
+              color:var(--muted); margin:0 0 10px; }
+  .kv { display:flex; justify-content:space-between; padding:3px 0;
+        border-bottom:1px dashed #21262d; }
+  .kv:last-child{ border-bottom:0; }
+  .kv b { color:var(--txt); font-weight:600; }
+  .big { font-size:28px; font-weight:700; }
+  .buttons { display:flex; gap:12px; padding:0 16px 16px; max-width:1100px;
+             margin:0 auto; }
+  button { flex:1; padding:14px; font-size:15px; font-weight:700; cursor:pointer;
+           border-radius:10px; border:1px solid var(--line); color:var(--txt);
+           background:#21262d; }
+  button:disabled{ opacity:.4; cursor:not-allowed; }
+  #start { border-color:var(--green); color:var(--green); }
+  #kill  { border-color:var(--red);  color:#fff; background:#5c1a1a; }
+  #log { background:#0a0d12; border:1px solid var(--line); border-radius:10px;
+         margin:0 16px 20px; max-width:1100px; padding:12px; height:280px;
+         overflow:auto; white-space:pre-wrap; font-size:12.5px; color:#c9d1d9; }
+  .g{color:var(--green)} .r{color:var(--red)} .b{color:var(--blue)}
+  .a{color:var(--amber)} .m{color:var(--muted)}
+  .note{ max-width:1100px; margin:0 auto 12px; padding:0 16px; color:var(--muted);
+         font-size:12px; }
+</style></head><body>
+<header>
+  <h1>XAU/USD Basket Scalper</h1>
+  <span id="run" class="pill off">stopped</span>
+  <span id="mode" class="pill"></span>
+  <span id="acct" class="pill"></span>
+</header>
+
+<div class="note" id="warn"></div>
+
+<div class="wrap">
+  <div class="panel">
+    <h2>Live basket</h2>
+    <div class="kv"><span>Combined P&L</span><b class="big" id="pnl">$0.00</b></div>
+    <div class="kv"><span>Open trades</span><b id="count">0</b></div>
+    <div class="kv"><span>Basket side</span><b id="side">—</b></div>
+    <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
+  </div>
+  <div class="panel">
+    <h2>Market &amp; account</h2>
+    <div class="kv"><span>Symbol</span><b id="symbol">—</b></div>
+    <div class="kv"><span>Bid / Ask</span><b id="px">—</b></div>
+    <div class="kv"><span>Spread</span><b id="spread">—</b></div>
+    <div class="kv"><span>Trend filter</span><b id="trend">—</b></div>
+    <div class="kv"><span>Equity</span><b id="equity">—</b></div>
+  </div>
+  <div class="panel">
+    <h2>Targets</h2>
+    <div class="kv"><span>Profit target</span><b id="tp">—</b></div>
+    <div class="kv"><span>Basket stop</span><b id="sl">—</b></div>
+    <div class="kv"><span>Grid step</span><b id="grid">—</b></div>
+    <div class="kv"><span>Max trades</span><b id="max">—</b></div>
+  </div>
+  <div class="panel">
+    <h2>Config</h2>
+    <div class="kv"><span>Lot per trade</span><b id="lot">—</b></div>
+    <div class="kv"><span>Trend MA</span><b id="ma">—</b></div>
+    <div class="kv"><span>Timeframe</span><b id="tf">—</b></div>
+    <div class="kv"><span>Loop</span><b id="loop">—</b></div>
+  </div>
+</div>
+
+<div class="buttons">
+  <button id="start" onclick="act('start')">▶ START</button>
+  <button id="kill"  onclick="killIt()">■ KILL SWITCH (stop &amp; close all)</button>
+</div>
+
+<div id="log"></div>
+
+<script>
+async function act(what){
+  await fetch('/api/'+what, {method:'POST'});
+  refresh();
+}
+function killIt(){
+  if(confirm('Stop the bot and CLOSE ALL open trades now?')) act('stop');
+}
+function color(line){
+  if(/TARGET HIT|Closed/.test(line)) return 'g';
+  if(/STOP|FAILED|KILL/.test(line)) return 'r';
+  if(/grid|Adding|add /.test(line)) return 'a';
+  if(/Connected|open first/.test(line)) return 'b';
+  return 'm';
+}
+async function refresh(){
+  let s;
+  try { s = await (await fetch('/api/status')).json(); } catch(e){ return; }
+  const st = s.status;
+  document.getElementById('run').textContent = st.running ? 'running' : 'stopped';
+  document.getElementById('run').className = 'pill ' + (st.running?'on':'off');
+  document.getElementById('start').disabled = st.running;
+  document.getElementById('mode').textContent = st.dry_run ? 'DRY-RUN' : 'LIVE ORDERS';
+  document.getElementById('mode').style.color = st.dry_run ? 'var(--amber)':'var(--red)';
+  document.getElementById('acct').textContent =
+     st.account ? ('#'+st.account+' '+(st.is_demo?'DEMO':'REAL')) : '';
+  const pnl = st.basket_pnl ?? 0;
+  const pe = document.getElementById('pnl');
+  pe.textContent = (pnl>=0?'+$':'-$') + Math.abs(pnl).toFixed(2);
+  pe.className = 'big ' + (pnl>=0?'g':'r');
+  document.getElementById('count').textContent = st.basket_count ?? 0;
+  document.getElementById('side').textContent = st.basket_direction || '—';
+  document.getElementById('action').textContent = st.last_action || 'idle';
+  document.getElementById('symbol').textContent = st.symbol || '—';
+  document.getElementById('px').textContent =
+     (st.bid!=null)? (st.bid+' / '+st.ask) : '—';
+  document.getElementById('spread').textContent =
+     (st.spread!=null)? ('$'+st.spread) : '—';
+  const tr = document.getElementById('trend');
+  tr.textContent = st.trend || '—';
+  tr.className = st.trend==='BUY'?'g':(st.trend==='SELL'?'r':'');
+  document.getElementById('equity').textContent =
+     (st.equity!=null)? (st.equity+' '+st.currency) : '—';
+  const c = st.config;
+  document.getElementById('tp').textContent = '+$'+c.PROFIT_TARGET;
+  document.getElementById('sl').textContent = '$'+c.BASKET_STOP;
+  document.getElementById('grid').textContent = '$'+c.GRID_STEP;
+  document.getElementById('max').textContent = c.MAX_TRADES;
+  document.getElementById('lot').textContent = c.LOT;
+  document.getElementById('ma').textContent = c.TREND_MA_PERIOD;
+  document.getElementById('tf').textContent = c.TIMEFRAME;
+  document.getElementById('loop').textContent = c.LOOP_SECONDS + 's';
+  document.getElementById('warn').textContent = st.dry_run
+     ? 'DRY-RUN mode: the bot logs decisions but sends no real orders. Set DRY_RUN=False in config.py to place demo orders.'
+     : 'LIVE ORDERS mode on a ' + (st.is_demo?'DEMO':'REAL') + ' account.';
+  const log = document.getElementById('log');
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  log.innerHTML = s.logs.map(l=>'<span class="'+color(l)+'">'+
+     l.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span>').join('\\n');
+  if(atBottom) log.scrollTop = log.scrollHeight;
+}
+setInterval(refresh, 1000);
+refresh();
+</script>
+</body></html>
+"""
+
+
+@app.route("/")
+def index():
+    return render_template_string(PAGE)
+
+
+@app.route("/api/status")
+def api_status():
+    if _engine is not None:
+        st = dict(_engine.status)
+        st["running"] = _is_running() and st.get("running", False)
+    else:
+        st = {"running": False, "dry_run": config.DRY_RUN, "config": {
+            "LOT": config.LOT, "MAX_TRADES": config.MAX_TRADES,
+            "GRID_STEP": config.GRID_STEP, "PROFIT_TARGET": config.PROFIT_TARGET,
+            "BASKET_STOP": config.BASKET_STOP, "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
+            "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
+            "LOOP_SECONDS": config.LOOP_SECONDS}}
+    return jsonify({"status": st, "logs": list(LOGS)})
+
+
+@app.route("/api/start", methods=["POST"])
+def api_start():
+    global _engine, _thread
+    with _lock:
+        if _is_running():
+            return jsonify({"ok": False, "msg": "already running"})
+        _engine = TradingEngine(log_fn=_log_sink)
+        _thread = threading.Thread(target=_engine.run, daemon=True)
+        _thread.start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/stop", methods=["POST"])
+def api_stop():
+    with _lock:
+        if _engine is not None:
+            _log_sink("[UI] KILL SWITCH pressed — stopping and closing basket.")
+            _engine.stop_event.set()
+            # Actively close the basket on stop (real orders only).
+            try:
+                if not config.DRY_RUN and _engine.status.get("symbol"):
+                    import mt5_client as mt5c
+                    positions = mt5c.our_positions(_engine.status["symbol"])
+                    if positions:
+                        mt5c.close_all(positions)
+            except Exception as e:
+                _log_sink(f"[UI] close-all on stop failed: {e}")
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    print("Dashboard at http://127.0.0.1:5000  (Ctrl-C to quit the server)")
+    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)

@@ -1,0 +1,184 @@
+"""
+mt5_client.py — a thin, well-commented wrapper around the MetaTrader5 package.
+
+Everything that talks to the terminal lives here, so bot.py can stay readable
+and focused on strategy. Each function does ONE small job.
+"""
+
+import time
+import MetaTrader5 as mt5
+
+import config
+
+
+# Map the friendly timeframe string in config.py to the MT5 constant.
+_TIMEFRAMES = {
+    "M1": mt5.TIMEFRAME_M1,
+    "M5": mt5.TIMEFRAME_M5,
+    "M15": mt5.TIMEFRAME_M15,
+}
+
+
+def connect():
+    """Attach to the already-running MT5 terminal. Returns account info or exits."""
+    if not mt5.initialize():
+        raise SystemExit(f"MT5 initialize() failed: {mt5.last_error()}. "
+                         f"Is the MetaTrader 5 terminal open and logged in?")
+
+    acc = mt5.account_info()
+    if acc is None:
+        raise SystemExit(f"Could not read account info: {mt5.last_error()}")
+
+    # Demo vs real guard. Exness demo accounts report trade_mode == DEMO.
+    is_demo = acc.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO
+    if not is_demo and not config.ALLOW_LIVE_ACCOUNT:
+        mt5.shutdown()
+        raise SystemExit("REFUSING TO RUN: this is a LIVE account and "
+                         "ALLOW_LIVE_ACCOUNT is False in config.py. "
+                         "Test on demo first.")
+    return acc, is_demo
+
+
+def resolve_symbol():
+    """Return a usable symbol, handling Exness suffixes (e.g. BTCUSD -> BTCUSDm).
+
+    Matches whatever is in config.SYMBOL, so this works for gold, crypto, etc.
+    """
+    wanted = config.SYMBOL.upper()
+
+    # Try the exact configured name first.
+    if mt5.symbol_info(config.SYMBOL) is not None:
+        name = config.SYMBOL
+    else:
+        # Fall back: find a symbol whose name starts with the configured base
+        # (so "BTCUSD" matches "BTCUSDm", "XAUUSD" matches "XAUUSDm"). Prefer the
+        # shortest match to avoid grabbing pairs like BTCUSDT when we want BTCUSD.
+        candidates = [s.name for s in (mt5.symbols_get() or [])
+                      if s.name.upper().startswith(wanted)]
+        if not candidates:
+            raise SystemExit(f"No symbol matching '{config.SYMBOL}' on this account.")
+        name = min(candidates, key=len)
+
+    # Make sure it is visible / selected in Market Watch, or we cannot trade it.
+    if not mt5.symbol_select(name, True):
+        raise SystemExit(f"Failed to select symbol {name}: {mt5.last_error()}")
+    return name
+
+
+def get_tick(symbol):
+    """Latest bid/ask for the symbol."""
+    return mt5.symbol_info_tick(symbol)
+
+
+def moving_average(symbol, period):
+    """Simple moving average of closes on config.TIMEFRAME. Returns float or None."""
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, period + 1)
+    if rates is None or len(rates) < period:
+        return None
+    closes = [r["close"] for r in rates[-period:]]
+    return sum(closes) / len(closes)
+
+
+def our_positions(symbol):
+    """All open positions on this symbol that WE opened (matched by magic)."""
+    positions = mt5.positions_get(symbol=symbol) or []
+    return [p for p in positions if p.magic == config.MAGIC]
+
+
+def basket_profit(positions):
+    """Combined floating P&L of the basket (profit + swap for each position).
+
+    NOTE: broker commission (charged at open on raw accounts) is NOT included by
+    MT5 in position.profit. If you use a commission account, tune PROFIT_TARGET a
+    little higher to cover it.
+    """
+    return sum(p.profit + p.swap for p in positions)
+
+
+def _filling_mode(symbol):
+    """Pick an order filling mode the broker/symbol actually supports."""
+    info = mt5.symbol_info(symbol)
+    # filling_mode is a bitmask of allowed modes; prefer IOC, then FOK.
+    if info is not None and info.filling_mode & 1:      # SYMBOL_FILLING_FOK = 1
+        return mt5.ORDER_FILLING_FOK
+    if info is not None and info.filling_mode & 2:      # SYMBOL_FILLING_IOC = 2
+        return mt5.ORDER_FILLING_IOC
+    return mt5.ORDER_FILLING_RETURN
+
+
+def open_trade(symbol, direction):
+    """Open one market trade. direction is 'BUY' or 'SELL'. Returns the result."""
+    tick = get_tick(symbol)
+    if tick is None:
+        return None
+
+    if direction == "BUY":
+        order_type = mt5.ORDER_TYPE_BUY
+        price = tick.ask
+    else:
+        order_type = mt5.ORDER_TYPE_SELL
+        price = tick.bid
+
+    request = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": symbol,
+        "volume": config.LOT,
+        "type": order_type,
+        "price": price,
+        "deviation": config.DEVIATION,
+        "magic": config.MAGIC,
+        "comment": config.COMMENT,
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": _filling_mode(symbol),
+    }
+    return mt5.order_send(request)
+
+
+def close_position(position):
+    """Close a single open position by sending the opposite market deal."""
+    tick = get_tick(position.symbol)
+    if tick is None:
+        return None
+
+    if position.type == mt5.POSITION_TYPE_BUY:
+        order_type = mt5.ORDER_TYPE_SELL
+        price = tick.bid
+    else:
+        order_type = mt5.ORDER_TYPE_BUY
+        price = tick.ask
+
+    request = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": position.symbol,
+        "volume": position.volume,
+        "type": order_type,
+        "position": position.ticket,
+        "price": price,
+        "deviation": config.DEVIATION,
+        "magic": config.MAGIC,
+        "comment": config.COMMENT + "-close",
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": _filling_mode(position.symbol),
+    }
+    return mt5.order_send(request)
+
+
+def close_all(positions):
+    """Close every position in the basket. Returns count successfully closed."""
+    closed = 0
+    for p in positions:
+        result = close_position(p)
+        if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
+            closed += 1
+        else:
+            # Retry once after a short pause (price may have moved / requote).
+            time.sleep(0.3)
+            result = close_position(p)
+            if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
+                closed += 1
+    return closed
+
+
+def shutdown():
+    mt5.shutdown()
