@@ -19,6 +19,7 @@ import MetaTrader5 as mt5
 
 import config
 import mt5_client as mt5c
+import store
 
 
 class TradingEngine:
@@ -26,6 +27,9 @@ class TradingEngine:
         # Where log lines go. Default: print to console.
         self._log_fn = log_fn or (lambda m: print(m, flush=True))
         self.stop_event = threading.Event()
+
+        # Basket lifecycle tracking (for recording each closed round).
+        self._round_start = None      # datetime the current basket first opened
 
         # Live snapshot the UI polls. Updated every loop.
         self.status = {
@@ -47,6 +51,7 @@ class TradingEngine:
             "basket_pnl": 0.0,
             "basket_direction": None,
             "last_action": "idle",
+            "stats": store.compute_stats(store.load_trades()),
             "config": {
                 "LOT": config.LOT,
                 "MAX_TRADES": config.MAX_TRADES,
@@ -124,6 +129,12 @@ class TradingEngine:
                 positions = mt5c.our_positions(symbol)
                 pnl = mt5c.basket_profit(positions)
 
+                # Track when a basket first opens, so we can record its duration.
+                if positions and self._round_start is None:
+                    self._round_start = datetime.datetime.now()
+                elif not positions:
+                    self._round_start = None
+
                 # refresh live account + market snapshot for the UI
                 acc = mt5.account_info() or acc
                 self.status.update({
@@ -137,10 +148,10 @@ class TradingEngine:
 
                 # WIN / STOP exits
                 if positions and pnl >= config.PROFIT_TARGET:
-                    self._close_all(positions, f"TARGET HIT (+${pnl:.2f})")
+                    self._record_and_close(positions, pnl, "target")
                     self._sleep(); continue
                 if positions and pnl <= config.BASKET_STOP:
-                    self._close_all(positions, f"BASKET STOP (${pnl:.2f})")
+                    self._record_and_close(positions, pnl, "stop")
                     self._sleep(); continue
 
                 # open first trade
@@ -163,6 +174,14 @@ class TradingEngine:
                     self.status["last_action"] = f"holding {len(positions)} trades"
 
                 self._sleep()
+
+            # Loop ended (kill switch / stop). Close & record any open basket
+            # while we are still connected, so the round is not lost.
+            if not config.DRY_RUN:
+                positions = mt5c.our_positions(symbol)
+                if positions:
+                    pnl = mt5c.basket_profit(positions)
+                    self._record_and_close(positions, pnl, "manual-stop")
 
         finally:
             self.status["running"] = False
@@ -189,6 +208,40 @@ class TradingEngine:
         n = mt5c.close_all(positions)
         self.log(f"Closed {n}/{len(positions)} trades.")
         self.status["last_action"] = f"{why} - closed {n}"
+
+    def _record_and_close(self, positions, pnl, reason):
+        """Close the basket AND save it as one trade round for the stats/table.
+
+        NOTE: pnl here is the combined floating P&L read just before closing.
+        Real fills at close can differ by a few cents (spread/slippage); good
+        enough for stats. reason is 'target' | 'stop' | 'manual-stop'.
+        """
+        side = self._basket_direction(positions)
+        orders = len(positions)
+        opened = self._round_start or datetime.datetime.now()
+        closed = datetime.datetime.now()
+
+        label = {"target": "TARGET HIT", "stop": "BASKET STOP",
+                 "manual-stop": "MANUAL STOP"}.get(reason, reason)
+        self._close_all(positions, f"{label} (${pnl:+.2f})")
+
+        record = {
+            "symbol": self.status.get("symbol"),
+            "side": side,
+            "orders": orders,
+            "opened": opened.strftime("%Y-%m-%d %H:%M:%S"),
+            "closed": closed.strftime("%Y-%m-%d %H:%M:%S"),
+            "duration_sec": int((closed - opened).total_seconds()),
+            "pnl": round(pnl, 2),
+            "outcome": "win" if pnl >= 0 else "loss",
+            "reason": reason,
+        }
+        store.append_trade(record)
+        self._round_start = None
+        # Refresh stats snapshot for the UI.
+        self.status["stats"] = store.compute_stats(store.load_trades())
+        self.log(f"Recorded round #{record['id']}: {side} x{orders} "
+                 f"= ${pnl:+.2f} ({record['outcome']}).")
 
     def _sleep(self):
         # Sleep in small slices so the kill switch feels responsive.

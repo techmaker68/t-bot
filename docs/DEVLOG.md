@@ -172,6 +172,42 @@ DRY-RUN (default) = safe, no orders. To do the real crypto mechanics test on
 DEMO: set `DRY_RUN = False` in config.py, restart dashboard.py, click START.
 KILL SWITCH (or the STOP file) stops it and closes the basket.
 
+## Step 10 — Trade history, stats & charts
+
+Owner asked for a trades list, persisted data for stats, and profit/loss charts.
+
+Added:
+- `store.py` — persists each **closed basket** as one "trade round" to
+  `data/trades.json` (atomic write). `compute_stats()` returns count, wins,
+  losses, win rate, gross profit/loss, net, avg, best/worst, profit factor.
+  Unit = a basket (open → grid → close), which matches the +$1 goal.
+- `engine.py`:
+  - tracks `_round_start` (when a basket first opens) for duration.
+  - `_record_and_close()` closes the basket AND appends a record
+    (symbol, side, #orders, opened/closed, duration, pnl, outcome, reason).
+  - records on target hit, basket stop, AND manual/kill-switch stop (engine
+    now owns the close-on-stop so nothing goes unrecorded).
+  - exposes live `stats` in `status`.
+- `dashboard.py`:
+  - `/api/trades` → history (newest first) + stats.
+  - `/api/stop` now just signals the engine (engine closes + records).
+  - UI: Performance panel with three conic-gradient **progress circles**
+    (win rate, gross profit, gross loss), summary KVs, an SVG **cumulative
+    P&L chart**, and a scrollable **Trades table**. Pure inline SVG/CSS — no
+    extra chart libraries.
+
+Recorded P&L note: uses the combined floating P&L read just before close;
+real fills can differ a few cents (spread/slippage). Fine for stats; could be
+upgraded later to read realized P&L from MT5 `history_deals_get()`.
+
+Deploy note: restarting the server abandons the engine thread, so before
+restarting we **stopped + closed the open basket first** (one position needed
+a manual second close — `close_all` retry could be made more robust later).
+
+Verified: all modules import, `/api/trades` returns valid stats, and the new
+Performance + Trades sections render (empty state correct: "No baskets closed
+yet"). Data appears once a basket closes on a live-on-demo run.
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.

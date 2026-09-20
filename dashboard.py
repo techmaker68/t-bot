@@ -17,6 +17,7 @@ from collections import deque
 from flask import Flask, jsonify, render_template_string
 
 import config
+import store
 from engine import TradingEngine
 
 app = Flask(__name__)
@@ -82,6 +83,27 @@ PAGE = """
   .a{color:var(--amber)} .m{color:var(--muted)}
   .note{ max-width:1100px; margin:0 auto 12px; padding:0 16px; color:var(--muted);
          font-size:12px; }
+  .full{ max-width:1100px; margin:0 auto; padding:0 16px 16px; }
+  .perf{ display:grid; grid-template-columns:repeat(3,auto) 1fr; gap:22px;
+         align-items:center; }
+  @media (max-width:760px){ .perf{ grid-template-columns:1fr 1fr; } }
+  .ring{ width:104px; height:104px; border-radius:50%; position:relative;
+         background:conic-gradient(var(--c,#3fb950) calc(var(--pct,0)*3.6deg), #21262d 0); }
+  .ring .hole{ position:absolute; inset:11px; border-radius:50%; background:var(--panel);
+               display:grid; place-items:center; text-align:center; }
+  .ring .hole b{ font-size:20px; } .ring .hole small{ color:var(--muted); font-size:10px;
+               text-transform:uppercase; letter-spacing:.05em; }
+  .ringwrap{ text-align:center; } .ringwrap span{ display:block; margin-top:6px;
+             color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  #chart{ width:100%; height:120px; }
+  table{ width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td{ text-align:right; padding:6px 10px; border-bottom:1px solid #21262d; }
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){ text-align:left; }
+  th{ color:var(--muted); text-transform:uppercase; font-size:10.5px; letter-spacing:.05em;
+      position:sticky; top:0; background:var(--panel); }
+  .tbl-scroll{ max-height:300px; overflow:auto; }
+  .win{ color:var(--green); } .loss{ color:var(--red); }
+  .empty{ color:var(--muted); padding:16px; text-align:center; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -130,6 +152,50 @@ PAGE = """
 </div>
 
 <div id="log"></div>
+
+<div class="full">
+  <div class="panel">
+    <h2>Performance (closed baskets)</h2>
+    <div class="perf">
+      <div class="ringwrap">
+        <div class="ring" id="ring-win"><div class="hole">
+          <div><b id="winpct">0%</b><br><small>win rate</small></div></div></div>
+        <span id="winsub">0 / 0</span>
+      </div>
+      <div class="ringwrap">
+        <div class="ring" id="ring-profit" style="--c:#3fb950"><div class="hole">
+          <div><b id="gprofit" class="win">$0</b><br><small>profit</small></div></div></div>
+        <span>gross profit</span>
+      </div>
+      <div class="ringwrap">
+        <div class="ring" id="ring-loss" style="--c:#f85149"><div class="hole">
+          <div><b id="gloss" class="loss">$0</b><br><small>loss</small></div></div></div>
+        <span>gross loss</span>
+      </div>
+      <div>
+        <div class="kv"><span>Net P&L</span><b id="netpnl" class="big">$0.00</b></div>
+        <div class="kv"><span>Baskets closed</span><b id="tcount">0</b></div>
+        <div class="kv"><span>Avg / basket</span><b id="tavg">$0.00</b></div>
+        <div class="kv"><span>Best / Worst</span><b id="tbw">$0 / $0</b></div>
+        <div class="kv"><span>Profit factor</span><b id="tpf">—</b></div>
+        <svg id="chart" viewBox="0 0 600 120" preserveAspectRatio="none"></svg>
+        <div style="color:var(--muted);font-size:11px">cumulative net P&L over baskets</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Trades (each closed basket)</h2>
+    <div class="tbl-scroll">
+      <table><thead><tr>
+        <th>#</th><th>Closed</th><th>Side</th><th>Orders</th>
+        <th>Duration</th><th>Reason</th><th>P&L</th>
+      </tr></thead><tbody id="trows">
+        <tr><td colspan="7" class="empty">No baskets closed yet.</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+</div>
 
 <script>
 async function act(what){
@@ -192,8 +258,68 @@ async function refresh(){
      l.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span>').join('\\n');
   if(atBottom) log.scrollTop = log.scrollHeight;
 }
+function fmtDur(s){
+  if(s<60) return s+'s';
+  const m=Math.floor(s/60), r=s%60; return m+'m '+r+'s';
+}
+function setRing(id, pct, color){
+  const el=document.getElementById(id);
+  el.style.setProperty('--pct', Math.max(0,Math.min(100,pct)));
+  if(color) el.style.setProperty('--c', color);
+}
+function drawChart(trades){ // trades come newest-first; chart wants oldest-first
+  const svg=document.getElementById('chart');
+  const chron=[...trades].reverse();
+  if(chron.length===0){ svg.innerHTML=''; return; }
+  let cum=0; const pts=chron.map(t=>{ cum+=t.pnl; return cum; });
+  const min=Math.min(0,...pts), max=Math.max(0,...pts);
+  const span=(max-min)||1, W=600, H=120, n=pts.length;
+  const x=i=> n===1?W/2:(i/(n-1))*W;
+  const y=v=> H-((v-min)/span)*H;
+  const zero=y(0);
+  let d=pts.map((v,i)=>(i===0?'M':'L')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join(' ');
+  const last=pts[pts.length-1];
+  const col=last>=0?'#3fb950':'#f85149';
+  svg.innerHTML =
+    '<line x1="0" y1="'+zero.toFixed(1)+'" x2="600" y2="'+zero.toFixed(1)+'" stroke="#30363d" stroke-dasharray="4 4"/>'+
+    '<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2"/>';
+}
+async function refreshTrades(){
+  let d; try{ d=await (await fetch('/api/trades')).json(); }catch(e){ return; }
+  const s=d.stats, trades=d.trades;
+  document.getElementById('winpct').textContent = (s.win_rate||0)+'%';
+  document.getElementById('winsub').textContent = (s.wins||0)+' W / '+(s.losses||0)+' L';
+  setRing('ring-win', s.win_rate||0, '#3fb950');
+  const gp=s.gross_profit||0, gl=Math.abs(s.gross_loss||0), tot=gp+gl;
+  document.getElementById('gprofit').textContent = '$'+gp.toFixed(2);
+  document.getElementById('gloss').textContent = '-$'+gl.toFixed(2);
+  setRing('ring-profit', tot? gp/tot*100:0);
+  setRing('ring-loss',   tot? gl/tot*100:0);
+  const net=document.getElementById('netpnl'), np=s.total_pnl||0;
+  net.textContent=(np>=0?'+$':'-$')+Math.abs(np).toFixed(2);
+  net.className='big '+(np>=0?'win':'loss');
+  document.getElementById('tcount').textContent=s.count||0;
+  document.getElementById('tavg').textContent='$'+(s.avg||0).toFixed(2);
+  document.getElementById('tbw').textContent='$'+(s.best||0).toFixed(2)+' / $'+(s.worst||0).toFixed(2);
+  document.getElementById('tpf').textContent= s.profit_factor==null?'—':s.profit_factor;
+  const tb=document.getElementById('trows');
+  if(!trades.length){ tb.innerHTML='<tr><td colspan="7" class="empty">No baskets closed yet.</td></tr>'; }
+  else{
+    tb.innerHTML=trades.map(t=>{
+      const cls=t.pnl>=0?'win':'loss';
+      const time=(t.closed||'').split(' ')[1]||t.closed;
+      const pnl=(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(2);
+      return '<tr><td>'+t.id+'</td><td>'+time+'</td><td>'+t.side+'</td><td>'+t.orders+
+             '</td><td>'+fmtDur(t.duration_sec)+'</td><td>'+t.reason+
+             '</td><td class="'+cls+'">'+pnl+'</td></tr>';
+    }).join('');
+  }
+  drawChart(trades);
+}
 setInterval(refresh, 1000);
+setInterval(refreshTrades, 3000);
 refresh();
+refreshTrades();
 </script>
 </body></html>
 """
@@ -210,13 +336,22 @@ def api_status():
         st = dict(_engine.status)
         st["running"] = _is_running() and st.get("running", False)
     else:
-        st = {"running": False, "dry_run": config.DRY_RUN, "config": {
+        st = {"running": False, "dry_run": config.DRY_RUN,
+              "stats": store.compute_stats(store.load_trades()), "config": {
             "LOT": config.LOT, "MAX_TRADES": config.MAX_TRADES,
             "GRID_STEP": config.GRID_STEP, "PROFIT_TARGET": config.PROFIT_TARGET,
             "BASKET_STOP": config.BASKET_STOP, "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})
+
+
+@app.route("/api/trades")
+def api_trades():
+    """Full trade-round history (newest first) plus summary stats."""
+    trades = store.load_trades()
+    return jsonify({"trades": list(reversed(trades)),
+                    "stats": store.compute_stats(trades)})
 
 
 @app.route("/api/start", methods=["POST"])
@@ -236,16 +371,9 @@ def api_stop():
     with _lock:
         if _engine is not None:
             _log_sink("[UI] KILL SWITCH pressed — stopping and closing basket.")
+            # The engine closes AND records any open basket as it winds down,
+            # so we only need to signal it here.
             _engine.stop_event.set()
-            # Actively close the basket on stop (real orders only).
-            try:
-                if not config.DRY_RUN and _engine.status.get("symbol"):
-                    import mt5_client as mt5c
-                    positions = mt5c.our_positions(_engine.status["symbol"])
-                    if positions:
-                        mt5c.close_all(positions)
-            except Exception as e:
-                _log_sink(f"[UI] close-all on stop failed: {e}")
     return jsonify({"ok": True})
 
 

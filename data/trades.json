@@ -1,0 +1,26 @@
+[
+  {
+    "symbol": "BTCUSDm",
+    "side": "BUY",
+    "orders": 4,
+    "opened": "2026-09-20 17:09:56",
+    "closed": "2026-09-20 17:55:01",
+    "duration_sec": 2705,
+    "pnl": 1.42,
+    "outcome": "win",
+    "reason": "target",
+    "id": 1
+  },
+  {
+    "symbol": "BTCUSDm",
+    "side": "BUY",
+    "orders": 1,
+    "opened": "2026-09-20 17:55:07",
+    "closed": "2026-09-20 18:04:54",
+    "duration_sec": 586,
+    "pnl": 1.02,
+    "outcome": "win",
+    "reason": "target",
+    "id": 2
+  }
+]
