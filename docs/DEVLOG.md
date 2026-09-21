@@ -250,6 +250,28 @@ records + stats intact (net +$18.10, 100% win rate so far — all on a BUY-only
 run; a real adverse trend would test the -$10 stop, so win rate is not yet
 meaningful).
 
+## Step 12 — Switched instrument to XAUUSD (gold)
+
+Owner asked to move from the weekend crypto test to the real gold strategy.
+Changed two lines in config.py (as designed in Step 11's notes):
+- `SYMBOL = "XAUUSD"`  (resolves to `XAUUSDm` on Exness)
+- `GRID_STEP = 2.0`    (gold price scale; BTC used 50.0)
+Targets unchanged (they are account-$): `PROFIT_TARGET = 1.0`, `BASKET_STOP = -10.0`.
+
+Restarted server; verified config loaded, symbol resolves to `XAUUSDm`
+(spread ~$0.26), and existing records preserved (47 rounds, net +$33.66).
+
+**Direction note (owner asked why it started SELLING):** not a code change.
+The trend filter is `price > MA50 -> BUY else SELL`. BTC had fallen below its
+MA50 (mid 80,322 < MA 81,077) when the new basket opened, so the filter chose
+SELL — correct, market-driven behaviour. `_iterate()` direction logic is the
+verbatim pre-refactor body.
+
+**Market-hours caveat:** gold is closed on weekends. If START is pressed while
+the gold session is closed, expect "no tick" / order rejects until it reopens
+(~Sunday evening broker time). For weekend mechanics testing, switch SYMBOL back
+to BTCUSD + GRID_STEP 50.0.
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.
