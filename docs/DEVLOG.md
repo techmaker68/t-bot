@@ -272,6 +272,33 @@ the gold session is closed, expect "no tick" / order rejects until it reopens
 (~Sunday evening broker time). For weekend mechanics testing, switch SYMBOL back
 to BTCUSD + GRID_STEP 50.0.
 
+## Step 13 — Date filter on the Performance section
+
+Owner wanted to filter performance stats by day (All / Today / Yesterday /
+specific day) so each day's basket count, win rate, gross profit/loss, etc.
+can be seen separately.
+
+Added:
+- `/api/trades?range=all|today|yesterday|YYYY-MM-DD` — filters by the basket's
+  local close date and runs `compute_stats()` on just that subset; also returns
+  the list of distinct trading days for a dropdown. Dates use the server's
+  local date (same machine that wrote the timestamps).
+- UI: filter row in the Performance panel header — All / Today / Yesterday
+  buttons + a "Pick a day…" dropdown. Selecting one recomputes the circles,
+  the summary KVs, the cumulative chart, AND the trades table for that day.
+  Header shows the active range, e.g. "PERFORMANCE (TODAY 2026-09-21)".
+
+Deployment approach (no disruption to live trading): verified on a **throwaway
+instance on port 5001** (Flask serving the new code, engine NOT started, just
+reads trades.json) while the live bot kept running on 5000. Confirmed:
+- all = 85 baskets / +$41.53 (days: 09-21, 09-20)
+- today = 70 / +$23.43 / 91.4% win / gp +89.14 / gl -65.71
+- yesterday = 15 / +$18.10   (70+15=85, 23.43+18.10=41.53 ✓)
+Test instance then stopped; live 5000 untouched.
+
+Still to do: restart 5000 to load the filter on the live dashboard — which
+closes the open basket first (pending owner's go-ahead).
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.

@@ -14,7 +14,8 @@ This UI is local-only (binds to 127.0.0.1) — it is not exposed to the internet
 import threading
 from collections import deque
 
-from flask import Flask, jsonify, render_template_string
+from datetime import date, timedelta
+from flask import Flask, jsonify, render_template_string, request
 
 import config
 import store
@@ -104,6 +105,14 @@ PAGE = """
   .tbl-scroll{ max-height:300px; overflow:auto; }
   .win{ color:var(--green); } .loss{ color:var(--red); }
   .empty{ color:var(--muted); padding:16px; text-align:center; }
+  .filters{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .fbtn{ flex:none; padding:5px 12px; font-size:12px; font-weight:600;
+         border-radius:7px; border:1px solid var(--line); background:#21262d;
+         color:var(--muted); cursor:pointer; }
+  .fbtn.active{ color:var(--txt); border-color:var(--blue); background:#1b2330; }
+  #dayPick{ padding:5px 8px; font-size:12px; border-radius:7px; cursor:pointer;
+            border:1px solid var(--line); background:#21262d; color:var(--txt);
+            font-family:inherit; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -155,7 +164,17 @@ PAGE = """
 
 <div class="full">
   <div class="panel">
-    <h2>Performance (closed baskets)</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+      <h2 style="margin:0">Performance <span id="rangelabel" style="color:var(--muted)">(all time)</span></h2>
+      <div class="filters">
+        <button class="fbtn active" data-range="all" onclick="setRange('all',this)">All</button>
+        <button class="fbtn" data-range="today" onclick="setRange('today',this)">Today</button>
+        <button class="fbtn" data-range="yesterday" onclick="setRange('yesterday',this)">Yesterday</button>
+        <select id="dayPick" onchange="pickDay(this.value)">
+          <option value="">Pick a day…</option>
+        </select>
+      </div>
+    </div>
     <div class="perf">
       <div class="ringwrap">
         <div class="ring" id="ring-win"><div class="hole">
@@ -284,9 +303,39 @@ function drawChart(trades){ // trades come newest-first; chart wants oldest-firs
     '<line x1="0" y1="'+zero.toFixed(1)+'" x2="600" y2="'+zero.toFixed(1)+'" stroke="#30363d" stroke-dasharray="4 4"/>'+
     '<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2"/>';
 }
+let curRange='all';
+function setRange(r, btn){
+  curRange=r;
+  document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  document.getElementById('dayPick').value='';
+  refreshTrades();
+}
+function pickDay(v){
+  if(!v) return;
+  curRange=v;
+  document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));
+  refreshTrades();
+}
+function rangeLabel(d){
+  if(curRange==='all') return '(all time)';
+  if(curRange==='today') return '(today '+d.today+')';
+  if(curRange==='yesterday') return '(yesterday '+d.yesterday+')';
+  return '('+curRange+')';
+}
 async function refreshTrades(){
-  let d; try{ d=await (await fetch('/api/trades')).json(); }catch(e){ return; }
+  let d; try{ d=await (await fetch('/api/trades?range='+encodeURIComponent(curRange))).json(); }catch(e){ return; }
   const s=d.stats, trades=d.trades;
+  document.getElementById('rangelabel').textContent = rangeLabel(d);
+  // populate the day dropdown (only when the set of days changes)
+  const sel=document.getElementById('dayPick');
+  const want=(d.days||[]).join(',');
+  if(sel.dataset.days!==want){
+    sel.dataset.days=want;
+    sel.innerHTML='<option value="">Pick a day…</option>'+
+      (d.days||[]).map(day=>'<option value="'+day+'">'+day+'</option>').join('');
+  }
+  if(['all','today','yesterday'].indexOf(curRange)===-1) sel.value=curRange;
   document.getElementById('winpct').textContent = (s.win_rate||0)+'%';
   document.getElementById('winsub').textContent = (s.wins||0)+' W / '+(s.losses||0)+' L';
   setRing('ring-win', s.win_rate||0, '#3fb950');
@@ -346,12 +395,42 @@ def api_status():
     return jsonify({"status": st, "logs": list(LOGS)})
 
 
+def _trade_day(t):
+    """Local date string 'YYYY-MM-DD' a basket closed on."""
+    return (t.get("closed") or "")[:10]
+
+
 @app.route("/api/trades")
 def api_trades():
-    """Full trade-round history (newest first) plus summary stats."""
+    """Trade history + stats, optionally filtered by day.
+
+    ?range = all (default) | today | yesterday | YYYY-MM-DD
+    Dates use the server's local date, which matches the stored close times
+    (both come from the machine running the bot).
+    """
+    rng = request.args.get("range", "all")
     trades = store.load_trades()
-    return jsonify({"trades": list(reversed(trades)),
-                    "stats": store.compute_stats(trades)})
+    today = date.today().isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+
+    if rng == "today":
+        selected = [t for t in trades if _trade_day(t) == today]
+    elif rng == "yesterday":
+        selected = [t for t in trades if _trade_day(t) == yesterday]
+    elif rng == "all":
+        selected = trades
+    else:  # a specific YYYY-MM-DD
+        selected = [t for t in trades if _trade_day(t) == rng]
+
+    # distinct days that have trades, newest first (for the dropdown)
+    days = sorted({_trade_day(t) for t in trades if _trade_day(t)}, reverse=True)
+
+    return jsonify({
+        "trades": list(reversed(selected)),
+        "stats": store.compute_stats(selected),
+        "range": rng, "days": days,
+        "today": today, "yesterday": yesterday,
+    })
 
 
 @app.route("/api/start", methods=["POST"])
