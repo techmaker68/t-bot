@@ -11,6 +11,7 @@ from .grid_trend import GridTrend
 from .grid_trend_confirmed import GridTrendConfirmed
 from .grid_trend_tight import GridTrendTight
 from .grid_trend_progressive import GridTrendProgressive
+from .grid_trend_half import GridTrendHalf
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -18,7 +19,8 @@ _STRATEGY_CLASSES = {
     GridTrendConfirmed.key: GridTrendConfirmed,
     GridTrendTight.key: GridTrendTight,
     GridTrendProgressive.key: GridTrendProgressive,
-    # future: Strategy5.key: Strategy5, ...
+    GridTrendHalf.key: GridTrendHalf,
+    # future: Strategy6.key: Strategy6, ...
 }
 
 

@@ -34,6 +34,7 @@ KILL_SWITCH_FILE = "STOP"
 #
 #   Gold (weekday) strategy:   SYMBOL = "XAUUSD"   with GRID_STEP = 2.0
 #   Crypto (weekend) test:     SYMBOL = "BTCUSD"   with GRID_STEP = 50.0
+#   Forex major test:          SYMBOL = "EURUSD"   with GRID_STEP = 0.0010 (10 pips)
 #
 # Profit is reported in USD by MT5, so PROFIT_TARGET/BASKET_STOP work on either;
 # only GRID_STEP must match the instrument's price scale.
@@ -57,9 +58,11 @@ TIMEFRAME = "M5"
 #                              basket stop (vs -$10) to cut losses sooner.
 #   "grid_trend_progressive"-> Strategy 4: Strategy 2 with $4 grid, -$10 stop, and
 #                              progressive lots (0.01, 0.02, 0.03 ... +0.01/level).
+#   "grid_trend_half"       -> Strategy 5: Strategy 2 scaled down, +$0.50 target
+#                              and -$5 stop (for slow markets like EUR/USD).
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "grid_trend_progressive"
+STRATEGY = "grid_trend_confirmed"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -72,7 +75,7 @@ MAX_TRADES = 10            # maximum trades open at once (grid depth cap)
 # Grid spacing, in GOLD PRICE dollars. The bot adds the next 0.01 trade only
 # after price has moved this far AGAINST the open basket since the last entry.
 # Example: 2.0 means "add another trade every $2.00 gold moves against us".
-# Gold: ~2.0.  Bitcoin moves in hundreds, so use ~50.0 for the BTCUSD test.
+# Gold: ~2.0.  Bitcoin: ~50.0.  EUR/USD moves in tiny 0.0001 pips: 0.0010 = 10 pips.
 GRID_STEP = 2.0
 
 # Take-profit for the WHOLE basket combined, in ACCOUNT dollars.

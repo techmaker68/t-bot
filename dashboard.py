@@ -111,9 +111,9 @@ PAGE = """
          border-radius:7px; border:1px solid var(--line); background:#21262d;
          color:var(--muted); cursor:pointer; }
   .fbtn.active{ color:var(--txt); border-color:var(--blue); background:#1b2330; }
-  #dayPick{ padding:5px 8px; font-size:12px; border-radius:7px; cursor:pointer;
-            border:1px solid var(--line); background:#21262d; color:var(--txt);
-            font-family:inherit; }
+  #dayPick, #stratPick, #symPick{ padding:5px 8px; font-size:12px; border-radius:7px;
+            cursor:pointer; border:1px solid var(--line); background:#21262d;
+            color:var(--txt); font-family:inherit; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -169,6 +169,7 @@ PAGE = """
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
       <h2 style="margin:0">Performance <span id="rangelabel" style="color:var(--muted)">(all time)</span></h2>
       <div class="filters">
+        <select id="symPick" onchange="pickSym(this.value)" title="Filter by symbol"></select>
         <select id="stratPick" onchange="pickStrat(this.value)" title="Filter by strategy"></select>
         <span style="width:1px;height:20px;background:var(--line)"></span>
         <button class="fbtn active" data-range="all" onclick="setRange('all',this)">All</button>
@@ -314,7 +315,8 @@ function drawChart(trades){ // trades come newest-first; chart wants oldest-firs
 }
 let curRange='all';
 let curStrat='';        // '' until set from the active strategy on first load
-let stratInit=false;
+let curSym='';          // '' until set from the active symbol on first load
+let filtInit=false;
 function setRange(r, btn){
   curRange=r;
   document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));
@@ -329,7 +331,9 @@ function pickDay(v){
   refreshTrades();
 }
 function pickStrat(v){ curStrat=v; refreshTrades(); }
+function pickSym(v){ curSym=v; refreshTrades(); }
 function rangeLabel(d){
+  const sym = (curSym==='all') ? 'ALL SYMBOLS' : curSym;
   const strat = (curStrat==='all') ? 'ALL STRATEGIES'
     : ((d.strategies||[]).find(x=>x.key===curStrat)||{}).name || curStrat;
   let when;
@@ -337,23 +341,35 @@ function rangeLabel(d){
   else if(curRange==='today') when='today '+d.today;
   else if(curRange==='yesterday') when='yesterday '+d.yesterday;
   else when=curRange;
-  return '· '+strat+' · '+when;
+  return '· '+sym+' · '+strat+' · '+when;
 }
 async function refreshTrades(){
-  if(!stratInit){ curStrat=''; }  // let server default to active strategy first time
+  if(!filtInit){ curStrat=''; curSym=''; }  // first time: let server default to active
   const q='/api/trades?range='+encodeURIComponent(curRange)+
-          (curStrat?('&strategy='+encodeURIComponent(curStrat)):'');
+          (curStrat?('&strategy='+encodeURIComponent(curStrat)):'')+
+          (curSym?('&symbol='+encodeURIComponent(curSym)):'');
   let d; try{ d=await (await fetch(q)).json(); }catch(e){ return; }
-  if(!stratInit){ curStrat=d.strategy; stratInit=true; }
+  if(!filtInit){ curStrat=d.strategy; curSym=d.symbol; filtInit=true; }
   const s=d.stats, trades=d.trades;
   document.getElementById('rangelabel').textContent = rangeLabel(d);
+  // populate symbol dropdown (rebuild only when the option set changes)
+  const yp=document.getElementById('symPick');
+  const yopts=[{symbol:'all',count:(d.symbols||[]).reduce((a,x)=>a+x.count,0)}].concat(d.symbols||[]);
+  const wantSym=yopts.map(o=>o.symbol+':'+o.count).join(',');
+  if(yp.dataset.opts!==wantSym){
+    yp.dataset.opts=wantSym;
+    yp.innerHTML=yopts.map(o=>'<option value="'+o.symbol+'">'+
+      (o.symbol==='all'?'All symbols':o.symbol)+' ('+o.count+')'+
+      (o.symbol===d.active_symbol?' ●':'')+'</option>').join('');
+  }
+  yp.value=curSym;
   // populate strategy dropdown (rebuild only when the option set changes)
   const sp=document.getElementById('stratPick');
   const opts=[{key:'all',name:'All strategies',count:(d.strategies||[]).reduce((a,x)=>a+x.count,0)}]
              .concat(d.strategies||[]);
-  const want=opts.map(o=>o.key+':'+o.count).join(',');
-  if(sp.dataset.opts!==want){
-    sp.dataset.opts=want;
+  const wantStrat=opts.map(o=>o.key+':'+o.count).join(',');
+  if(sp.dataset.opts!==wantStrat){
+    sp.dataset.opts=wantStrat;
     sp.innerHTML=opts.map(o=>'<option value="'+o.key+'">'+o.name+' ('+o.count+')'+
       (o.key===d.active_strategy?' ●':'')+'</option>').join('');
   }
@@ -447,21 +463,41 @@ def _trade_strategy(t):
     return t.get("strategy") or _LEGACY_STRATEGY
 
 
+def _trade_symbol(t):
+    return t.get("symbol") or "?"
+
+
 @app.route("/api/trades")
 def api_trades():
-    """Trade history + stats, filtered by strategy and by day.
+    """Trade history + stats, filtered by strategy, symbol and day.
 
     ?strategy = all | <strategy key>   (default: the currently active strategy)
+    ?symbol   = all | <symbol>         (default: the currently active symbol)
     ?range    = all | today | yesterday | YYYY-MM-DD   (default: all)
+
+    Symbol and strategy each default to what config.py has selected now, so the
+    dashboard opens showing ONLY the current strategy on the current symbol.
     """
     all_trades = store.load_trades()
 
-    # --- strategy filter (default = the strategy currently selected in config) ---
+    # symbols present in the data (exact broker names, e.g. XAUUSDm / EURUSDm)
+    present_syms = sorted({_trade_symbol(t) for t in all_trades if _trade_symbol(t) != "?"})
+    # the active symbol = a present symbol matching config.SYMBOL (EURUSD->EURUSDm),
+    # else config.SYMBOL itself (shows 0 until it trades).
+    active_symbol = next((s for s in present_syms
+                          if s.upper().startswith(config.SYMBOL.upper())), config.SYMBOL)
+
     strat = request.args.get("strategy") or config.STRATEGY
-    if strat == "all":
-        trades = all_trades
-    else:
-        trades = [t for t in all_trades if _trade_strategy(t) == strat]
+    sym = request.args.get("symbol") or active_symbol
+
+    def match_strat(t):
+        return strat == "all" or _trade_strategy(t) == strat
+
+    def match_sym(t):
+        return sym == "all" or _trade_symbol(t) == sym
+
+    # combined strategy + symbol filter
+    trades = [t for t in all_trades if match_strat(t) and match_sym(t)]
 
     # --- date filter ---
     rng = request.args.get("range", "all")
@@ -476,23 +512,32 @@ def api_trades():
     else:  # a specific YYYY-MM-DD
         selected = [t for t in trades if _trade_day(t) == rng]
 
-    # days present within the chosen strategy (for the day dropdown)
     days = sorted({_trade_day(t) for t in trades if _trade_day(t)}, reverse=True)
 
-    # all registered strategies + how many baskets each has (for the selector)
-    counts = {}
+    # strategy selector: counts within the current SYMBOL filter
+    scount = {}
     for t in all_trades:
-        k = _trade_strategy(t)
-        counts[k] = counts.get(k, 0) + 1
-    strat_list = [{"key": s["key"], "name": s["name"], "count": counts.get(s["key"], 0)}
+        if match_sym(t):
+            scount[_trade_strategy(t)] = scount.get(_trade_strategy(t), 0) + 1
+    strat_list = [{"key": s["key"], "name": s["name"], "count": scount.get(s["key"], 0)}
                   for s in strategies.list_strategies()]
+
+    # symbol selector: counts within the current STRATEGY filter
+    ycount = {}
+    for t in all_trades:
+        if match_strat(t):
+            ycount[_trade_symbol(t)] = ycount.get(_trade_symbol(t), 0) + 1
+    sym_names = list(present_syms)
+    if active_symbol not in sym_names:
+        sym_names.insert(0, active_symbol)
+    sym_list = [{"symbol": s, "count": ycount.get(s, 0)} for s in sym_names]
 
     return jsonify({
         "trades": list(reversed(selected)),
         "stats": store.compute_stats(selected),
         "range": rng, "days": days, "today": today, "yesterday": yesterday,
-        "strategy": strat, "strategies": strat_list,
-        "active_strategy": config.STRATEGY,
+        "strategy": strat, "strategies": strat_list, "active_strategy": config.STRATEGY,
+        "symbol": sym, "symbols": sym_list, "active_symbol": active_symbol,
     })
 
 

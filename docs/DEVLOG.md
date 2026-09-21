@@ -449,6 +449,95 @@ Risk noted to owner: progressive lots are higher-intensity (martingale-ish) —
 faster recoveries but a losing basket burns to the -$10 stop quicker and total
 exposure at depth is larger (0.01+..+0.10 = 0.55 lot at 10 trades).
 
+## Step 20 — Test on EUR/USD (forex major)
+
+Owner paused the level-fade idea (Strategy 5) to test the existing strategy on a
+different symbol, EUR/USD. (Also clarified: the trend filter is MA-50 on M5 =
+~4 hours, NOT 50 days.)
+
+EURUSDm specs: price ~1.1485, spread 0.8 pip ($0.08/0.01 lot), 0.01 lot = $0.10/
+pip, so $1 ≈ 10 pips on 0.01 lot (1 pip on a full 0.10 basket). Market live.
+
+Config: SYMBOL=EURUSD (→ EURUSDm), GRID_STEP=0.0010 (10 pips) — profit target /
+stop unchanged (account $). STRATEGY set to grid_trend_confirmed (v2), NOT v4:
+v4's grid is hard-coded to $4 (gold) and EUR/USD never moves 4.0, so v4 would
+never grid. v2 reads grid from config, so it rescales cleanly. Deployed.
+
+Known caveat: trades are tagged by strategy, not symbol, so new EUR/USD v2
+baskets will mix with the 15 gold v2 baskets in the stats. Records DO carry a
+`symbol` field — a dashboard symbol-filter (mirroring the strategy filter) would
+isolate EUR/USD; offered, pending owner.
+
+## Step 21 — BUG: duplicate JS var broke the whole dashboard (fixed)
+
+Symptom: clicking START did nothing; TARGETS/CONFIG showed "—"; console:
+`Uncaught SyntaxError: Identifier 'want' has already been declared` and
+`act is not defined`.
+
+Cause: Step 16 (strategy dropdown) added a `const want` in `refreshTrades()`,
+but Step 13 (day dropdown) already had a `const want` in the same function. Two
+`const` with the same name in one scope = SyntaxError, which aborts the ENTIRE
+inline <script>, so NO handler (act/refresh/...) is defined. Latent since Step
+16 — it only bites a FRESHLY loaded page, so stale/cached tabs kept working,
+which is why it went unnoticed until a hard refresh on the EUR/USD change.
+
+Fix: renamed the strategy one to `wantStrat`.
+
+Process lesson: Step 17-style verification was BACKEND-ONLY (Python + API), so it
+missed a frontend break. Verification must now ALSO load the page and check the
+browser console + that key functions (`act`, `refresh`) are defined and stats
+populate. Verified in-browser this time: no syntax error, TARGETS populated,
+`typeof act === 'function'`, strategy dropdown lists all 4 (v1=111, v2=15,
+v3=13, v4=11). User must hard-refresh their tab to get the fixed page.
+
+## Step 22 — Per-symbol filter on Performance
+
+Owner: after switching to EUR/USD the Performance still showed gold data (v2
+stats mixed symbols). Added a symbol filter mirroring the strategy filter.
+
+- `/api/trades` now takes `?symbol=all|<symbol>`, default = the ACTIVE symbol
+  (a present record symbol matching config.SYMBOL, e.g. EURUSD->EURUSDm). Combined
+  with strategy + date filters. Strategy-dropdown counts now respect the symbol
+  filter and vice-versa; returns `symbols` list + `active_symbol`.
+- UI: a symbol dropdown left of the strategy dropdown; header label now reads
+  "· <symbol> · <strategy> · <when>". Defaults to active symbol on load
+  (renamed init flag stratInit -> filtInit, added curSym).
+
+Verified (backend + BROWSER this time, per the new process): API default view =
+EURUSDm/v2 = 1 basket (+$0.04), not the 15 gold baskets; symbol counts
+XAUUSDm=15, EURUSDm=1, BTCUSDm=0 (within v2); 15+1=16 all-symbol v2, 151 all/all.
+In-browser: no console syntax errors, `typeof act/pickSym === 'function'`, symbol
+dropdown shows [All(16), BTCUSDm(0), EURUSDm(1)●, XAUUSDm(15)] with EURUSDm
+selected, label "· EURUSDm · Grid Trend + Slope (v2) · all time", baskets=1.
+
+## Step 23 — Strategy 5: half-scale target/stop ($0.50 / -$5)
+
+Owner: EUR/USD is slow, so lower the target to $0.50 — and (agreed) lower the
+stop to -$5 too, keeping the same 1:10 ratio (avoids Strategy 3's mistake of
+cutting only the stop). Noted the trade-off: smaller/faster wins, and if you cut
+target alone the break-even win rate jumps to ~95%; halving both keeps it ~91%.
+
+- `strategies/grid_trend_half.py` (Strategy 5): subclasses GridTrendConfirmed,
+  overrides profit_target=0.5, basket_stop=-5.0. Inherits v2 signal + shared
+  evaluate; grid still from config (0.0010 for EUR/USD).
+- Registered; config STRATEGY=grid_trend_half.
+
+Verified backend + browser (per process): decisions close at +$0.50 / -$5, hold
+at +$0.40 / -$4, entry still slope-confirmed; engine recovers from injected
+fault; record tagged grid_trend_half + EURUSDm; API default view = v5/EURUSDm =
+0 baskets. In-browser: no JS errors, Targets show +$0.5/-$5, chip + label show
+v5, strategy dropdown lists all 5 (v5 ●), symbol EURUSDm, baskets=0.
+
+## Step 24 — Back to gold with v2 (EUR/USD too slow)
+
+Owner found EUR/USD too slow for scalping; switched back to gold with Strategy 2.
+Config: SYMBOL=XAUUSD (→XAUUSDm), GRID_STEP=2.0, STRATEGY=grid_trend_confirmed
+(target/stop stay +$1/-$10 from config; v2 has no overrides).
+
+Verified backend + browser: resolves XAUUSDm; decisions pass at gold scale;
+no JS errors; Targets show +$1/-$10/$2; symbol filter auto-defaults to XAUUSDm
+so the gold v2 history (15 baskets, +$2.63) is shown again. Stopped/armed.
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.
