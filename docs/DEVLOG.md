@@ -208,6 +208,48 @@ Verified: all modules import, `/api/trades` returns valid stats, and the new
 Performance + Trades sections render (empty state correct: "No baskets closed
 yet"). Data appears once a basket closes on a live-on-demo run.
 
+## Step 11 — Resilience: fixed crash bug + auto-reconnect
+
+Owner reported the bot "stopping on disconnect" and asked for auto-reconnect.
+Investigation of the server log showed the real cause was **not** the network:
+
+```
+PermissionError: [WinError 5] Access is denied:
+  'data\trades.json.tmp' -> 'data\trades.json'
+  in _record_and_close(... "target")
+```
+
+Root cause (a bug from Step 10): the atomic save did `os.replace(tmp, file)`
+while the dashboard read the same file every 3s. On Windows, if a read holds
+the file at the instant of `os.replace`, it fails with WinError 5. That
+exception propagated out of the loop and **killed the engine thread** (twice:
+21:07 and 22:04). The trades themselves closed fine in MT5 both times; only the
+record was lost and the loop died. First 15 rounds (all wins, +$18.10) were
+saved before this hit.
+
+Fixes:
+1. **store.py** — reads and writes now share a single reentrant lock (readers
+   can't be mid-read during a replace); `os.replace` retries 5× with backoff,
+   then falls back to an in-place write; `append_trade` never raises.
+   Stress-tested: 200 writes under 8 concurrent readers → **0 errors** (before,
+   it raced within a few writes).
+2. **engine.py** — every loop iteration runs inside try/except: any error
+   (storage, bad tick, MT5 hiccup, network) is logged and the loop continues —
+   it can no longer stop the engine. `_record_and_close` also wraps persistence.
+3. **Auto-reconnect** (the actual request) — `_ensure_connected()` runs each
+   loop: if `mt5.account_info()` is unreadable (link dropped), it calls
+   `mt5.shutdown()`+`initialize()` on a capped backoff (3s→30s) until it
+   reconnects or a stop is requested, re-selecting the symbol afterwards.
+   `mt5_client.py` gained `is_connected()`, `reconnect()`, `ensure_symbol()`.
+
+Trade logic itself is unchanged — `_iterate()` is the old body factored out
+verbatim (same entry/grid/exit conditions).
+
+Verified: modules import, no orphaned positions, server restarted, existing 15
+records + stats intact (net +$18.10, 100% win rate so far — all on a BUY-only
+run; a real adverse trend would test the -$10 stop, so win rate is not yet
+meaningful).
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.

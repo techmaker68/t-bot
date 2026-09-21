@@ -118,75 +118,122 @@ class TradingEngine:
                     self.stop_event.set()
                     break
 
-                tick = mt5c.get_tick(symbol)
-                if tick is None:
-                    self.log("No tick (market closed?). Waiting...")
-                    self.status["last_action"] = "no tick"
-                    self._sleep()
-                    continue
-
-                mid = (tick.bid + tick.ask) / 2
-                positions = mt5c.our_positions(symbol)
-                pnl = mt5c.basket_profit(positions)
-
-                # Track when a basket first opens, so we can record its duration.
-                if positions and self._round_start is None:
-                    self._round_start = datetime.datetime.now()
-                elif not positions:
-                    self._round_start = None
-
-                # refresh live account + market snapshot for the UI
-                acc = mt5.account_info() or acc
-                self.status.update({
-                    "bid": tick.bid, "ask": tick.ask,
-                    "spread": round(tick.ask - tick.bid, 5),
-                    "basket_count": len(positions), "basket_pnl": round(pnl, 2),
-                    "basket_direction": self._basket_direction(positions) if positions else None,
-                    "balance": acc.balance, "equity": acc.equity,
-                    "trend": self._trend_direction(symbol, mid),
-                })
-
-                # WIN / STOP exits
-                if positions and pnl >= config.PROFIT_TARGET:
-                    self._record_and_close(positions, pnl, "target")
-                    self._sleep(); continue
-                if positions and pnl <= config.BASKET_STOP:
-                    self._record_and_close(positions, pnl, "stop")
-                    self._sleep(); continue
-
-                # open first trade
-                if not positions:
-                    direction = self.status["trend"]
-                    if direction is None:
-                        self.log("Trend filter not ready (need candles). Waiting...")
-                        self.status["last_action"] = "waiting for trend"
-                    else:
-                        self._open(symbol, direction, "open first trade")
-                    self._sleep(); continue
-
-                # add a grid level
-                direction = self._basket_direction(positions)
-                if len(positions) < config.MAX_TRADES and \
-                        self._should_add_grid(positions, direction, mid):
-                    self._open(symbol, direction,
-                               f"add grid trade #{len(positions)+1}")
-                else:
-                    self.status["last_action"] = f"holding {len(positions)} trades"
+                # Every iteration is guarded: a transient error (MT5 hiccup,
+                # dropped network, bad tick) is logged and we keep going — it
+                # can NEVER kill the engine any more.
+                try:
+                    if not self._ensure_connected(symbol):
+                        break  # stop was requested while reconnecting
+                    self._iterate(symbol)
+                except Exception as e:
+                    self.log(f"Loop error (recovering, not stopping): {e!r}")
+                    self.status["last_action"] = "error - recovering"
+                    self.status["connected"] = mt5c.is_connected()
 
                 self._sleep()
 
             # Loop ended (kill switch / stop). Close & record any open basket
             # while we are still connected, so the round is not lost.
-            if not config.DRY_RUN:
-                positions = mt5c.our_positions(symbol)
-                if positions:
-                    pnl = mt5c.basket_profit(positions)
-                    self._record_and_close(positions, pnl, "manual-stop")
+            if not config.DRY_RUN and mt5c.is_connected():
+                try:
+                    positions = mt5c.our_positions(symbol)
+                    if positions:
+                        pnl = mt5c.basket_profit(positions)
+                        self._record_and_close(positions, pnl, "manual-stop")
+                except Exception as e:
+                    self.log(f"Close-on-stop error: {e!r}")
 
         finally:
             self.status["running"] = False
             mt5c.shutdown()
             self.log("Disconnected from MT5. Engine stopped.")
+
+    def _ensure_connected(self, symbol):
+        """Return True when connected; auto-reconnect if the link dropped.
+
+        Returns False only if a stop was requested while trying to reconnect.
+        This is the network-resilience the owner asked for: a dropped MT5/
+        network link is retried (with backoff) instead of stopping the bot.
+        """
+        if mt5c.is_connected():
+            if not self.status.get("connected"):
+                self.status["connected"] = True
+                self.log("MT5 connection is back.")
+            return True
+
+        self.status["connected"] = False
+        self.status["last_action"] = "reconnecting..."
+        self.log("MT5 connection lost. Attempting to reconnect...")
+        attempt = 0
+        while not self.stop_event.is_set():
+            attempt += 1
+            if mt5c.reconnect() and mt5c.is_connected():
+                mt5c.ensure_symbol(symbol)
+                self.status["connected"] = True
+                self.log(f"Reconnected to MT5 after {attempt} attempt(s).")
+                return True
+            wait = min(30, 3 * attempt)      # backoff, capped at 30s
+            self.log(f"Reconnect attempt {attempt} failed. Retrying in {wait}s...")
+            end = time.time() + wait
+            while time.time() < end and not self.stop_event.is_set():
+                time.sleep(0.2)
+        return False
+
+    def _iterate(self, symbol):
+        """One decision cycle. Same trade logic as before, just factored out."""
+        tick = mt5c.get_tick(symbol)
+        if tick is None:
+            self.log("No tick (market closed?). Waiting...")
+            self.status["last_action"] = "no tick"
+            return
+
+        mid = (tick.bid + tick.ask) / 2
+        positions = mt5c.our_positions(symbol)
+        pnl = mt5c.basket_profit(positions)
+
+        # Track when a basket first opens, so we can record its duration.
+        if positions and self._round_start is None:
+            self._round_start = datetime.datetime.now()
+        elif not positions:
+            self._round_start = None
+
+        # refresh live account + market snapshot for the UI
+        acc = mt5.account_info()
+        self.status.update({
+            "bid": tick.bid, "ask": tick.ask,
+            "spread": round(tick.ask - tick.bid, 5),
+            "basket_count": len(positions), "basket_pnl": round(pnl, 2),
+            "basket_direction": self._basket_direction(positions) if positions else None,
+            "trend": self._trend_direction(symbol, mid),
+        })
+        if acc is not None:
+            self.status.update({"balance": acc.balance, "equity": acc.equity})
+
+        # WIN / STOP exits
+        if positions and pnl >= config.PROFIT_TARGET:
+            self._record_and_close(positions, pnl, "target")
+            return
+        if positions and pnl <= config.BASKET_STOP:
+            self._record_and_close(positions, pnl, "stop")
+            return
+
+        # open first trade
+        if not positions:
+            direction = self.status["trend"]
+            if direction is None:
+                self.log("Trend filter not ready (need candles). Waiting...")
+                self.status["last_action"] = "waiting for trend"
+            else:
+                self._open(symbol, direction, "open first trade")
+            return
+
+        # add a grid level
+        direction = self._basket_direction(positions)
+        if len(positions) < config.MAX_TRADES and \
+                self._should_add_grid(positions, direction, mid):
+            self._open(symbol, direction, f"add grid trade #{len(positions)+1}")
+        else:
+            self.status["last_action"] = f"holding {len(positions)} trades"
 
     # -- actions ------------------------------------------------------------
     def _open(self, symbol, direction, why):
@@ -236,12 +283,16 @@ class TradingEngine:
             "outcome": "win" if pnl >= 0 else "loss",
             "reason": reason,
         }
-        store.append_trade(record)
         self._round_start = None
-        # Refresh stats snapshot for the UI.
-        self.status["stats"] = store.compute_stats(store.load_trades())
-        self.log(f"Recorded round #{record['id']}: {side} x{orders} "
-                 f"= ${pnl:+.2f} ({record['outcome']}).")
+        # Persist + refresh stats. Wrapped so a storage hiccup can never stop
+        # trading (the basket is already closed by this point).
+        try:
+            store.append_trade(record)
+            self.status["stats"] = store.compute_stats(store.load_trades())
+            self.log(f"Recorded round #{record.get('id','?')}: {side} x{orders} "
+                     f"= ${pnl:+.2f} ({record['outcome']}).")
+        except Exception as e:
+            self.log(f"Could not persist round (trade still closed fine): {e!r}")
 
     def _sleep(self):
         # Sleep in small slices so the kill switch feels responsive.

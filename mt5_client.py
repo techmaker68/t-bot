@@ -180,5 +180,33 @@ def close_all(positions):
     return closed
 
 
+def is_connected():
+    """True if the terminal link is alive (account info readable)."""
+    try:
+        return mt5.account_info() is not None
+    except Exception:
+        return False
+
+
+def reconnect():
+    """Tear down and re-establish the terminal link. Returns True on success."""
+    try:
+        mt5.shutdown()
+    except Exception:
+        pass
+    try:
+        return bool(mt5.initialize())
+    except Exception:
+        return False
+
+
+def ensure_symbol(name):
+    """Re-select the symbol in Market Watch (needed after a reconnect)."""
+    try:
+        return mt5.symbol_select(name, True)
+    except Exception:
+        return False
+
+
 def shutdown():
     mt5.shutdown()
