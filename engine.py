@@ -20,6 +20,8 @@ import MetaTrader5 as mt5
 import config
 import mt5_client as mt5c
 import store
+import strategies
+from strategies import Context, Decision
 
 
 class TradingEngine:
@@ -27,6 +29,12 @@ class TradingEngine:
         # Where log lines go. Default: print to console.
         self._log_fn = log_fn or (lambda m: print(m, flush=True))
         self.stop_event = threading.Event()
+
+        # The active strategy (decides open/add/close; engine does the rest).
+        self.strategy = strategies.get_strategy(config.STRATEGY, config)
+        # Effective tunables (strategy overrides win over config defaults).
+        self._eff = (self.strategy.params()
+                     if hasattr(self.strategy, "params") else {})
 
         # Basket lifecycle tracking (for recording each closed round).
         self._round_start = None      # datetime the current basket first opened
@@ -52,12 +60,16 @@ class TradingEngine:
             "basket_direction": None,
             "last_action": "idle",
             "stats": store.compute_stats(store.load_trades()),
+            "strategy": {"key": self.strategy.key, "name": self.strategy.name,
+                         "description": self.strategy.description},
             "config": {
-                "LOT": config.LOT,
-                "MAX_TRADES": config.MAX_TRADES,
-                "GRID_STEP": config.GRID_STEP,
-                "PROFIT_TARGET": config.PROFIT_TARGET,
-                "BASKET_STOP": config.BASKET_STOP,
+                "LOT": self._eff.get("LOT", config.LOT),
+                # These four show the ACTIVE STRATEGY's effective values
+                # (a strategy may override the config defaults, e.g. a -$5 stop).
+                "MAX_TRADES": self._eff.get("MAX_TRADES", config.MAX_TRADES),
+                "GRID_STEP": self._eff.get("GRID_STEP", config.GRID_STEP),
+                "PROFIT_TARGET": self._eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
+                "BASKET_STOP": self._eff.get("BASKET_STOP", config.BASKET_STOP),
                 "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
                 "TIMEFRAME": config.TIMEFRAME,
                 "SYMBOL": config.SYMBOL,
@@ -70,24 +82,9 @@ class TradingEngine:
         stamp = datetime.datetime.now().strftime("%H:%M:%S")
         self._log_fn(f"[{stamp}] {msg}")
 
-    # -- strategy helpers ---------------------------------------------------
-    def _trend_direction(self, symbol, price):
-        ma = mt5c.moving_average(symbol, config.TREND_MA_PERIOD)
-        if ma is None:
-            return None
-        return "BUY" if price > ma else "SELL"
-
-    def _worst_entry_price(self, positions, direction):
-        prices = [p.price_open for p in positions]
-        return min(prices) if direction == "BUY" else max(prices)
-
-    def _should_add_grid(self, positions, direction, price):
-        anchor = self._worst_entry_price(positions, direction)
-        if direction == "BUY":
-            return price <= anchor - config.GRID_STEP
-        return price >= anchor + config.GRID_STEP
-
+    # -- helpers ------------------------------------------------------------
     def _basket_direction(self, positions):
+        # Direction of the open basket (all trades share one side).
         return "BUY" if positions[0].type == mt5.POSITION_TYPE_BUY else "SELL"
 
     # -- main loop ----------------------------------------------------------
@@ -180,16 +177,16 @@ class TradingEngine:
         return False
 
     def _iterate(self, symbol):
-        """One decision cycle. Same trade logic as before, just factored out."""
+        """One decision cycle. The active STRATEGY decides; the engine executes."""
         tick = mt5c.get_tick(symbol)
         if tick is None:
             self.log("No tick (market closed?). Waiting...")
             self.status["last_action"] = "no tick"
             return
 
-        mid = (tick.bid + tick.ask) / 2
         positions = mt5c.our_positions(symbol)
         pnl = mt5c.basket_profit(positions)
+        basket_dir = self._basket_direction(positions) if positions else None
 
         # Track when a basket first opens, so we can record its duration.
         if positions and self._round_start is None:
@@ -197,53 +194,44 @@ class TradingEngine:
         elif not positions:
             self._round_start = None
 
+        # Build the context and ask the strategy what to do.
+        ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config)
+        signal = self.strategy.signal(ctx)          # for the UI's trend display
+
         # refresh live account + market snapshot for the UI
         acc = mt5.account_info()
         self.status.update({
             "bid": tick.bid, "ask": tick.ask,
             "spread": round(tick.ask - tick.bid, 5),
             "basket_count": len(positions), "basket_pnl": round(pnl, 2),
-            "basket_direction": self._basket_direction(positions) if positions else None,
-            "trend": self._trend_direction(symbol, mid),
+            "basket_direction": basket_dir,
+            "trend": signal if signal else "FLAT",
         })
         if acc is not None:
             self.status.update({"balance": acc.balance, "equity": acc.equity})
 
-        # WIN / STOP exits
-        if positions and pnl >= config.PROFIT_TARGET:
-            self._record_and_close(positions, pnl, "target")
-            return
-        if positions and pnl <= config.BASKET_STOP:
-            self._record_and_close(positions, pnl, "stop")
-            return
-
-        # open first trade
-        if not positions:
-            direction = self.status["trend"]
-            if direction is None:
-                self.log("Trend filter not ready (need candles). Waiting...")
-                self.status["last_action"] = "waiting for trend"
-            else:
-                self._open(symbol, direction, "open first trade")
-            return
-
-        # add a grid level
-        direction = self._basket_direction(positions)
-        if len(positions) < config.MAX_TRADES and \
-                self._should_add_grid(positions, direction, mid):
-            self._open(symbol, direction, f"add grid trade #{len(positions)+1}")
-        else:
-            self.status["last_action"] = f"holding {len(positions)} trades"
+        # Execute the strategy's decision.
+        decision = self.strategy.evaluate(ctx)
+        if decision.kind == Decision.CLOSE:
+            self._record_and_close(positions, pnl, decision.reason)
+        elif decision.kind == Decision.OPEN:
+            self._open(symbol, decision.direction, "open first trade", decision.lot)
+        elif decision.kind == Decision.ADD:
+            self._open(symbol, decision.direction,
+                       f"add grid trade #{len(positions)+1}", decision.lot)
+        else:  # HOLD
+            self.status["last_action"] = decision.note or "holding"
 
     # -- actions ------------------------------------------------------------
-    def _open(self, symbol, direction, why):
+    def _open(self, symbol, direction, why, lot=None):
+        vol = config.LOT if lot is None else lot
         if config.DRY_RUN:
-            self.log(f"DRY-RUN: would {why} ({direction} {config.LOT}).")
+            self.log(f"DRY-RUN: would {why} ({direction} {vol}).")
             self.status["last_action"] = f"DRY-RUN {why}"
             return
-        r = mt5c.open_trade(symbol, direction)
+        r = mt5c.open_trade(symbol, direction, vol)
         rc = getattr(r, "retcode", "n/a")
-        self.log(f"{why}: {direction} {config.LOT} -> retcode={rc}")
+        self.log(f"{why}: {direction} {vol} -> retcode={rc}")
         self.status["last_action"] = f"{why} (rc={rc})"
 
     def _close_all(self, positions, why):
@@ -274,6 +262,7 @@ class TradingEngine:
 
         record = {
             "symbol": self.status.get("symbol"),
+            "strategy": self.strategy.key,
             "side": side,
             "orders": orders,
             "opened": opened.strftime("%Y-%m-%d %H:%M:%S"),

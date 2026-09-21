@@ -299,6 +299,156 @@ Test instance then stopped; live 5000 untouched.
 Still to do: restart 5000 to load the filter on the live dashboard — which
 closes the open basket first (pending owner's go-ahead).
 
+## Step 14 — Pluggable strategy system + improved trend filter
+
+Data analysis of one gold day (86 baskets, +$20.22) showed the losses were a
+DIRECTION problem: all 8 losses were SELL baskets fighting an uptrend (BUY 18/18
+won; SELL 60W/8L, net −$1.59). Break-even win rate was 88.8% vs actual 90.7% —
+razor thin. Fix = stop opening counter-trend baskets; also, owner wants to trial
+multiple strategies and compare them.
+
+Built a strategy framework:
+- `strategies/base.py` — `Strategy` base, `Decision` (HOLD/OPEN/ADD/CLOSE), and
+  `Context` (market + basket + `ma()`/`worst_entry()` helpers). Strategies decide;
+  the engine executes and handles MT5 I/O, recording, reconnect.
+- `strategies/grid_trend.py` — **Strategy 1** = the original logic PLUS a
+  slope-confirmed trend filter: only BUY if the MA is rising, only SELL if it's
+  falling; otherwise open nothing (skip chop/counter-trend). Grid + exits
+  unchanged.
+- `strategies/__init__.py` — registry (`get_strategy`, `list_strategies`).
+- `config.py` — new `STRATEGY = "grid_trend"`, plus `TREND_CONFIRM = True` and
+  `TREND_SLOPE_LOOKBACK = 3`.
+- `engine.py` — loads the strategy, builds a `Context` each tick, executes the
+  returned `Decision`. Dead helpers removed. Every recorded basket now carries a
+  `strategy` key (for the upcoming comparison UI).
+- `mt5_client.moving_average(period, shift)` — shift lets us read the MA N bars
+  back to measure slope.
+- `dashboard.py` — header shows the active strategy (name + description tooltip);
+  status carries strategy meta even when stopped.
+
+Verified without disturbing the live bot: imports OK; dry-run smoke test ran the
+strategy-driven loop and stopped cleanly; a 5-case unit test of `signal()`
+confirmed slope confirmation (the two counter-trend cases that caused the losses
+now return None/skip; `TREND_CONFIRM=False` reverts to old cross-only). Then
+closed the open basket and restarted; strategy live, 111 records preserved
+(net +$22.65).
+
+Trade mechanics (grid, exits, recording, resilience) unchanged — only the entry
+filter improved and the code reorganised behind the strategy interface.
+
+Pending: per-strategy comparison view on the dashboard (owner will add more
+strategies first).
+
+## Step 15 — Split into two strategies (original vs improved)
+
+Owner wanted the ORIGINAL kept exactly as-is and the improved filter isolated in
+a separate strategy, so the two can be compared head-to-head.
+
+- `strategies/grid_trend.py` (Strategy 1) reverted to the pure original:
+  cross-only trend filter (price vs MA, flips on cross). No slope logic.
+- `strategies/grid_trend_confirmed.py` (Strategy 2) — NEW. Subclasses GridTrend
+  and overrides ONLY `signal()` to add slope confirmation. `evaluate()` (grid +
+  exits) is inherited, so the two are guaranteed identical except the entry
+  filter (verified: `GridTrendConfirmed.evaluate is GridTrend.evaluate` == True).
+- `config.py` — removed the now-redundant `TREND_CONFIRM` toggle (the choice is
+  the strategy). `STRATEGY` lists both; set active = `grid_trend_confirmed`.
+- Comparison test confirmed v1 takes the counter-trend cases (SELL below rising
+  MA, BUY above falling MA) while v2 skips them; both agree on clean trends.
+
+Deployed (no open basket at the time): restarted, v2 active, 111 records
+preserved. Switching to v1 = change STRATEGY back and restart.
+
+## Step 16 — Performance section is now per-strategy
+
+Owner noticed the Performance stats showed ALL trades regardless of strategy —
+a new strategy should start with zero data. Fixed.
+
+- `/api/trades` now takes `?strategy=all|<key>` (default = the active strategy
+  from config). Combined with the existing date filter.
+- The 111 pre-tagging records are attributed to Strategy 1 (`grid_trend`) since
+  that was the original logic (`_trade_strategy` treats untagged as grid_trend).
+- Response also returns the registered strategies with per-strategy basket
+  counts and which one is active, for the selector.
+- UI: a strategy dropdown added to the Performance filter row; the header label
+  now reads "· <strategy> · <when>". On load it defaults to the active strategy.
+- Verified: default view (active = grid_trend_confirmed) shows **0 baskets**;
+  grid_trend shows the 111-basket history (+$22.65, 90.1%); "all" shows 111.
+
+Foundation for the future side-by-side comparison panel (data is now sliceable
+per strategy).
+
+## Step 17 — Full verification pass (before comparison panel)
+
+Owner asked to confirm all logic works with the new strategy active, no bugs,
+before building anything else. Ran (no live orders placed):
+
+- **Decision branches (9/9 pass)** for Strategy 2: open BUY/SELL on confirmed
+  trend, skip counter-trend, close on target, close on stop, add grid on
+  BUY & SELL, hold when price barely moved, hold at MAX_TRADES.
+- **Engine integration (dry-run):** loads v2, loops, recovers from an injected
+  fault (keeps running), clean stop; thread ends and flags reset.
+- **Recording/tagging:** `_record_and_close` writes a correct record tagged
+  `grid_trend_confirmed` (trades.json backed up + restored, 111 preserved).
+- **API + filter matrix:** all endpoints 200; v2=0 baskets, v1=111 (+$22.65),
+  v1 today=96 (+$4.55), v1 yesterday=15 (+$18.10; 96+15=111 ✓), all=111.
+- **Status:** v2 active, XAUUSD, armed/stopped.
+
+Conclusion: all logic sound with v2. Only remaining real-world confirmation is a
+live-on-demo START (real fills) — logic itself fully proven in isolation.
+
+## Step 18 — Strategy 3: tighter -$5 stop + per-strategy tunables
+
+Owner: create Strategy 3 = Strategy 2 but halve the basket stop (-$10 -> -$5),
+since a -$10 stop vs +$1 target means one loss ≈ 10 wins.
+
+Made strategy tunables overridable per strategy:
+- `GridTrend` now reads target/stop/grid/max via `self._p(attr, cfg_name)` —
+  a class attribute override (None) falls back to config.py. Added `params()`
+  returning the effective values.
+- `strategies/grid_trend_tight.py` (Strategy 3) — subclasses GridTrendConfirmed,
+  sets ONLY `basket_stop = -5.0`. Inherits v2's signal + evaluate unchanged
+  (verified: `signal`/`evaluate` are the same objects; only the stop differs;
+  at -$6 v2 holds while v3 closes).
+- Engine + dashboard now display the ACTIVE strategy's effective params, so the
+  Targets panel shows -$5 when v3 is active (not the config -$10).
+- config `STRATEGY = "grid_trend_tight"` (active). Selector shows v1=111, v2=15,
+  v3=0.
+
+Hypothesis to test: smaller loss (-$5) lowers the break-even win rate, but the
+tighter stop should fire more often (cutting baskets that would have recovered),
+so win rate should drop. Net effect is the experiment.
+
+## Step 19 — Strategy 4: progressive (pyramiding) lots
+
+Data verdict on Strategy 3 (-$5 stop): clearly worse — 45.5% win, net -$27, PF
+0.19. The tight stop strangled the grid before it could recover (all losses were
+2-order baskets stopped at ~-$5). So the coupling of stop and grid matters.
+
+Owner's next idea (Strategy 4): keep Strategy 2's slope filter and -$10 stop, but
+widen the grid to $4 AND make lots progressive — 0.01, 0.02, 0.03, ... (+0.01 per
+grid level). Bigger deep lots => a small reversal moves basket P&L more => reach
++$1 faster.
+
+Implemented per-trade lot sizing in the framework:
+- `Decision` gained a `lot` field; `Decision.open/add` take a lot.
+- `GridTrend.lot_for(index)` = base_lot + (index-1)*lot_step (flat by default,
+  lot_step=0). `params()` exposes a LOT display ("0.01+0.01/lvl").
+- `evaluate()` passes `lot_for(1)` on open and `lot_for(count+1)` on each grid add.
+- `mt5_client.open_trade(symbol, direction, lot)` and `engine._open(..., lot)`
+  now place the decision's volume (defaults to config.LOT).
+- `strategies/grid_trend_progressive.py` (Strategy 4): grid_step=4.0,
+  basket_stop=-10.0, lot_step=0.01. Inherits v2 slope signal + shared evaluate.
+
+Verified: v1/v2/v3 stay flat (0.01 each); v4 lots = [0.01,0.02,0.03,0.04,0.05];
+decision carries the right lot per level (open 0.01, add-2nd 0.02, add-3rd 0.03);
+engine loads v4 (grid $4, stop -$10), recovers from injected fault, tags
+`grid_trend_progressive`; dashboard shows the progressive LOT. Deployed; selector
+v1=111, v2=15, v3=13, v4=0.
+
+Risk noted to owner: progressive lots are higher-intensity (martingale-ish) —
+faster recoveries but a losing basket burns to the -$10 stop quicker and total
+exposure at depth is larger (0.01+..+0.10 = 0.55 lot at 10 trades).
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.

@@ -1,0 +1,39 @@
+"""
+strategies package — registry of available strategies.
+
+Add a new strategy: create strategies/<name>.py with a Strategy subclass, then
+import it here and add it to _STRATEGY_CLASSES. Select it with STRATEGY in
+config.py (use the class's `key`).
+"""
+
+from .base import Strategy, Decision, Context      # re-exported for convenience
+from .grid_trend import GridTrend
+from .grid_trend_confirmed import GridTrendConfirmed
+from .grid_trend_tight import GridTrendTight
+from .grid_trend_progressive import GridTrendProgressive
+
+# All registered strategies, keyed by their `key`.
+_STRATEGY_CLASSES = {
+    GridTrend.key: GridTrend,
+    GridTrendConfirmed.key: GridTrendConfirmed,
+    GridTrendTight.key: GridTrendTight,
+    GridTrendProgressive.key: GridTrendProgressive,
+    # future: Strategy5.key: Strategy5, ...
+}
+
+
+def get_strategy(key, config):
+    """Instantiate the selected strategy, or raise a clear error."""
+    cls = _STRATEGY_CLASSES.get(key)
+    if cls is None:
+        raise SystemExit(
+            f"Unknown STRATEGY '{key}' in config.py. "
+            f"Available: {sorted(_STRATEGY_CLASSES)}"
+        )
+    return cls(config)
+
+
+def list_strategies():
+    """Metadata for all strategies (for the dashboard)."""
+    return [{"key": c.key, "name": c.name, "description": c.description}
+            for c in _STRATEGY_CLASSES.values()]

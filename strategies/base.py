@@ -1,0 +1,94 @@
+"""
+strategies/base.py — the strategy framework.
+
+A strategy makes the DECISIONS (open? which side? add to grid? close?). The
+engine handles the MECHANICS (placing/closing orders, tracking the basket,
+recording, reconnecting). This split lets us write many strategies as small,
+self-contained files and switch between them from config.py.
+
+To add a strategy: create strategies/<name>.py with a class subclassing
+Strategy, give it a unique `key`, `name`, `description`, implement `evaluate()`
+(and optionally `signal()` for the dashboard's direction display), then register
+it in strategies/__init__.py.
+"""
+
+
+class Decision:
+    """What the strategy wants the engine to do this tick."""
+    HOLD = "hold"      # do nothing
+    OPEN = "open"      # open the first trade of a new basket (needs direction)
+    ADD = "add"        # add one grid trade to the open basket (needs direction)
+    CLOSE = "close"    # close the whole basket (needs reason)
+
+    def __init__(self, kind=HOLD, direction=None, reason=None, note=None, lot=None):
+        self.kind = kind
+        self.direction = direction     # 'BUY' | 'SELL'
+        self.reason = reason           # e.g. 'target' | 'stop' (for CLOSE)
+        self.note = note               # short human note for the UI (for HOLD)
+        self.lot = lot                 # volume for OPEN/ADD (None = engine default)
+
+    @classmethod
+    def hold(cls, note=None):
+        return cls(cls.HOLD, note=note)
+
+    @classmethod
+    def open(cls, direction, lot=None):
+        return cls(cls.OPEN, direction=direction, lot=lot)
+
+    @classmethod
+    def add(cls, direction, lot=None):
+        return cls(cls.ADD, direction=direction, lot=lot)
+
+    @classmethod
+    def close(cls, reason):
+        return cls(cls.CLOSE, reason=reason)
+
+
+class Context:
+    """Everything a strategy needs to decide, for one tick."""
+
+    def __init__(self, symbol, tick, positions, pnl, basket_direction,
+                 mt5c, config):
+        self.symbol = symbol
+        self.tick = tick
+        self.bid = tick.bid
+        self.ask = tick.ask
+        self.mid = (tick.bid + tick.ask) / 2
+        self.positions = positions
+        self.pnl = pnl
+        self.count = len(positions)
+        self.direction = basket_direction     # side of the open basket, or None
+        self._mt5c = mt5c
+        self.config = config
+
+    def ma(self, period, shift=0):
+        """Moving average of closes on config.TIMEFRAME (shift for slope)."""
+        return self._mt5c.moving_average(self.symbol, period, shift)
+
+    def worst_entry(self, direction):
+        """The entry to grid from: lowest for BUY, highest for SELL."""
+        prices = [p.price_open for p in self.positions]
+        if not prices:
+            return None
+        return min(prices) if direction == "BUY" else max(prices)
+
+
+class Strategy:
+    """Base class. Subclass and implement evaluate()."""
+    key = "base"
+    name = "Base"
+    description = "Base strategy (do nothing)."
+
+    def __init__(self, config):
+        self.config = config
+
+    def signal(self, ctx):
+        """Direction a NEW basket would open right now ('BUY'/'SELL'/None).
+
+        Used only for the dashboard's 'trend' display. None = would not open.
+        """
+        return None
+
+    def evaluate(self, ctx):
+        """Return a Decision for this tick. Must be implemented by subclasses."""
+        raise NotImplementedError

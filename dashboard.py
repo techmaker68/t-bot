@@ -19,6 +19,7 @@ from flask import Flask, jsonify, render_template_string, request
 
 import config
 import store
+import strategies
 from engine import TradingEngine
 
 app = Flask(__name__)
@@ -119,6 +120,7 @@ PAGE = """
   <span id="run" class="pill off">stopped</span>
   <span id="mode" class="pill"></span>
   <span id="acct" class="pill"></span>
+  <span id="strat" class="pill" style="border-color:var(--blue);color:var(--blue)" title=""></span>
 </header>
 
 <div class="note" id="warn"></div>
@@ -167,6 +169,8 @@ PAGE = """
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
       <h2 style="margin:0">Performance <span id="rangelabel" style="color:var(--muted)">(all time)</span></h2>
       <div class="filters">
+        <select id="stratPick" onchange="pickStrat(this.value)" title="Filter by strategy"></select>
+        <span style="width:1px;height:20px;background:var(--line)"></span>
         <button class="fbtn active" data-range="all" onclick="setRange('all',this)">All</button>
         <button class="fbtn" data-range="today" onclick="setRange('today',this)">Today</button>
         <button class="fbtn" data-range="yesterday" onclick="setRange('yesterday',this)">Yesterday</button>
@@ -242,6 +246,11 @@ async function refresh(){
   document.getElementById('mode').style.color = st.dry_run ? 'var(--amber)':'var(--red)';
   document.getElementById('acct').textContent =
      st.account ? ('#'+st.account+' '+(st.is_demo?'DEMO':'REAL')) : '';
+  if(st.strategy){
+    const se=document.getElementById('strat');
+    se.textContent = '⚙ '+st.strategy.name;
+    se.title = st.strategy.description || '';
+  }
   const pnl = st.basket_pnl ?? 0;
   const pe = document.getElementById('pnl');
   pe.textContent = (pnl>=0?'+$':'-$') + Math.abs(pnl).toFixed(2);
@@ -304,6 +313,8 @@ function drawChart(trades){ // trades come newest-first; chart wants oldest-firs
     '<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2"/>';
 }
 let curRange='all';
+let curStrat='';        // '' until set from the active strategy on first load
+let stratInit=false;
 function setRange(r, btn){
   curRange=r;
   document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));
@@ -317,16 +328,36 @@ function pickDay(v){
   document.querySelectorAll('.fbtn').forEach(b=>b.classList.remove('active'));
   refreshTrades();
 }
+function pickStrat(v){ curStrat=v; refreshTrades(); }
 function rangeLabel(d){
-  if(curRange==='all') return '(all time)';
-  if(curRange==='today') return '(today '+d.today+')';
-  if(curRange==='yesterday') return '(yesterday '+d.yesterday+')';
-  return '('+curRange+')';
+  const strat = (curStrat==='all') ? 'ALL STRATEGIES'
+    : ((d.strategies||[]).find(x=>x.key===curStrat)||{}).name || curStrat;
+  let when;
+  if(curRange==='all') when='all time';
+  else if(curRange==='today') when='today '+d.today;
+  else if(curRange==='yesterday') when='yesterday '+d.yesterday;
+  else when=curRange;
+  return '· '+strat+' · '+when;
 }
 async function refreshTrades(){
-  let d; try{ d=await (await fetch('/api/trades?range='+encodeURIComponent(curRange))).json(); }catch(e){ return; }
+  if(!stratInit){ curStrat=''; }  // let server default to active strategy first time
+  const q='/api/trades?range='+encodeURIComponent(curRange)+
+          (curStrat?('&strategy='+encodeURIComponent(curStrat)):'');
+  let d; try{ d=await (await fetch(q)).json(); }catch(e){ return; }
+  if(!stratInit){ curStrat=d.strategy; stratInit=true; }
   const s=d.stats, trades=d.trades;
   document.getElementById('rangelabel').textContent = rangeLabel(d);
+  // populate strategy dropdown (rebuild only when the option set changes)
+  const sp=document.getElementById('stratPick');
+  const opts=[{key:'all',name:'All strategies',count:(d.strategies||[]).reduce((a,x)=>a+x.count,0)}]
+             .concat(d.strategies||[]);
+  const want=opts.map(o=>o.key+':'+o.count).join(',');
+  if(sp.dataset.opts!==want){
+    sp.dataset.opts=want;
+    sp.innerHTML=opts.map(o=>'<option value="'+o.key+'">'+o.name+' ('+o.count+')'+
+      (o.key===d.active_strategy?' ●':'')+'</option>').join('');
+  }
+  sp.value=curStrat;
   // populate the day dropdown (only when the set of days changes)
   const sel=document.getElementById('dayPick');
   const want=(d.days||[]).join(',');
@@ -385,11 +416,18 @@ def api_status():
         st = dict(_engine.status)
         st["running"] = _is_running() and st.get("running", False)
     else:
+        _s = strategies.get_strategy(config.STRATEGY, config)
+        _eff = _s.params() if hasattr(_s, "params") else {}
         st = {"running": False, "dry_run": config.DRY_RUN,
-              "stats": store.compute_stats(store.load_trades()), "config": {
-            "LOT": config.LOT, "MAX_TRADES": config.MAX_TRADES,
-            "GRID_STEP": config.GRID_STEP, "PROFIT_TARGET": config.PROFIT_TARGET,
-            "BASKET_STOP": config.BASKET_STOP, "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
+              "stats": store.compute_stats(store.load_trades()),
+              "strategy": {"key": _s.key, "name": _s.name,
+                           "description": _s.description}, "config": {
+            "LOT": _eff.get("LOT", config.LOT),
+            "MAX_TRADES": _eff.get("MAX_TRADES", config.MAX_TRADES),
+            "GRID_STEP": _eff.get("GRID_STEP", config.GRID_STEP),
+            "PROFIT_TARGET": _eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
+            "BASKET_STOP": _eff.get("BASKET_STOP", config.BASKET_STOP),
+            "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})
@@ -400,19 +438,35 @@ def _trade_day(t):
     return (t.get("closed") or "")[:10]
 
 
+# Records made before strategy-tagging existed were all the original logic, so
+# they belong to Strategy 1 ("grid_trend").
+_LEGACY_STRATEGY = "grid_trend"
+
+
+def _trade_strategy(t):
+    return t.get("strategy") or _LEGACY_STRATEGY
+
+
 @app.route("/api/trades")
 def api_trades():
-    """Trade history + stats, optionally filtered by day.
+    """Trade history + stats, filtered by strategy and by day.
 
-    ?range = all (default) | today | yesterday | YYYY-MM-DD
-    Dates use the server's local date, which matches the stored close times
-    (both come from the machine running the bot).
+    ?strategy = all | <strategy key>   (default: the currently active strategy)
+    ?range    = all | today | yesterday | YYYY-MM-DD   (default: all)
     """
+    all_trades = store.load_trades()
+
+    # --- strategy filter (default = the strategy currently selected in config) ---
+    strat = request.args.get("strategy") or config.STRATEGY
+    if strat == "all":
+        trades = all_trades
+    else:
+        trades = [t for t in all_trades if _trade_strategy(t) == strat]
+
+    # --- date filter ---
     rng = request.args.get("range", "all")
-    trades = store.load_trades()
     today = date.today().isoformat()
     yesterday = (date.today() - timedelta(days=1)).isoformat()
-
     if rng == "today":
         selected = [t for t in trades if _trade_day(t) == today]
     elif rng == "yesterday":
@@ -422,14 +476,23 @@ def api_trades():
     else:  # a specific YYYY-MM-DD
         selected = [t for t in trades if _trade_day(t) == rng]
 
-    # distinct days that have trades, newest first (for the dropdown)
+    # days present within the chosen strategy (for the day dropdown)
     days = sorted({_trade_day(t) for t in trades if _trade_day(t)}, reverse=True)
+
+    # all registered strategies + how many baskets each has (for the selector)
+    counts = {}
+    for t in all_trades:
+        k = _trade_strategy(t)
+        counts[k] = counts.get(k, 0) + 1
+    strat_list = [{"key": s["key"], "name": s["name"], "count": counts.get(s["key"], 0)}
+                  for s in strategies.list_strategies()]
 
     return jsonify({
         "trades": list(reversed(selected)),
         "stats": store.compute_stats(selected),
-        "range": rng, "days": days,
-        "today": today, "yesterday": yesterday,
+        "range": rng, "days": days, "today": today, "yesterday": yesterday,
+        "strategy": strat, "strategies": strat_list,
+        "active_strategy": config.STRATEGY,
     })
 
 

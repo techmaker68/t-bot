@@ -45,6 +45,24 @@ TIMEFRAME = "M5"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# STRATEGY SELECTION
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Which strategy to run. Each strategy lives in strategies/<name>.py and is
+# registered in strategies/__init__.py by its `key`.
+#   "grid_trend"            -> Strategy 1: ORIGINAL trend-filtered grid (cross-only).
+#   "grid_trend_confirmed"  -> Strategy 2: same grid, MA-slope-confirmed entries
+#                              (skips counter-trend baskets — the "real fix").
+#   "grid_trend_tight"      -> Strategy 3: same as Strategy 2 but a tighter -$5
+#                              basket stop (vs -$10) to cut losses sooner.
+#   "grid_trend_progressive"-> Strategy 4: Strategy 2 with $4 grid, -$10 stop, and
+#                              progressive lots (0.01, 0.02, 0.03 ... +0.01/level).
+# Switch here and restart. Every trade is tagged with the strategy that made it,
+# so the dashboard can compare them.
+STRATEGY = "grid_trend_progressive"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # THE STRATEGY NUMBERS
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -66,8 +84,13 @@ PROFIT_TARGET = 1.0
 BASKET_STOP = -10.0
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
-# Price above the MA -> only BUY baskets. Below -> only SELL baskets.
+# Price above the MA -> BUY bias. Below -> SELL bias.
 TREND_MA_PERIOD = 50
+
+# How many bars back to measure the MA slope over, for the slope-confirmed
+# strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
+# (Strategy 1 "grid_trend" ignores this — it's cross-only.)
+TREND_SLOPE_LOOKBACK = 3
 
 
 # ─────────────────────────────────────────────────────────────────────────────

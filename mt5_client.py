@@ -70,10 +70,15 @@ def get_tick(symbol):
     return mt5.symbol_info_tick(symbol)
 
 
-def moving_average(symbol, period):
-    """Simple moving average of closes on config.TIMEFRAME. Returns float or None."""
+def moving_average(symbol, period, shift=0):
+    """Simple moving average of closes on config.TIMEFRAME.
+
+    shift = 0  -> MA using the most recent `period` closed bars (current MA).
+    shift = N  -> MA as it was N bars ago (used to measure the MA's slope).
+    Returns float or None if not enough history.
+    """
     tf = _TIMEFRAMES[config.TIMEFRAME]
-    rates = mt5.copy_rates_from_pos(symbol, tf, 0, period + 1)
+    rates = mt5.copy_rates_from_pos(symbol, tf, shift, period)
     if rates is None or len(rates) < period:
         return None
     closes = [r["close"] for r in rates[-period:]]
@@ -107,11 +112,16 @@ def _filling_mode(symbol):
     return mt5.ORDER_FILLING_RETURN
 
 
-def open_trade(symbol, direction):
-    """Open one market trade. direction is 'BUY' or 'SELL'. Returns the result."""
+def open_trade(symbol, direction, lot=None):
+    """Open one market trade. direction is 'BUY'/'SELL'. lot defaults to config.LOT.
+
+    Returns the order_send result.
+    """
     tick = get_tick(symbol)
     if tick is None:
         return None
+
+    volume = config.LOT if lot is None else lot
 
     if direction == "BUY":
         order_type = mt5.ORDER_TYPE_BUY
@@ -123,7 +133,7 @@ def open_trade(symbol, direction):
     request = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
-        "volume": config.LOT,
+        "volume": volume,
         "type": order_type,
         "price": price,
         "deviation": config.DEVIATION,
