@@ -60,9 +60,17 @@ TIMEFRAME = "M5"
 #                              progressive lots (0.01, 0.02, 0.03 ... +0.01/level).
 #   "grid_trend_half"       -> Strategy 5: Strategy 2 scaled down, +$0.50 target
 #                              and -$5 stop (for slow markets like EUR/USD).
+#   "grid_trend_fast1h"     -> Strategy 6: Strategy 2 with a 1-hour trend MA
+#                              (12 on M5) instead of ~4h.
+#   "grid_trend_fast30m"    -> Strategy 7: Strategy 2 with a 30-min trend MA
+#                              (6 on M5), the fastest trend variant.
+#   "hedge_recovery"        -> Strategy 8: grids the core, then hedges the losing
+#                              side and HARVESTS hedge profits; +$1 / -$15.
+#   "hedge_breakeven"       -> Strategy 9: like v8 but hedges stack as pure cushion
+#                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "grid_trend_confirmed"
+STRATEGY = "hedge_breakeven"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -100,7 +108,7 @@ TREND_SLOPE_LOOKBACK = 3
 # EXECUTION / HOUSEKEEPING
 # ─────────────────────────────────────────────────────────────────────────────
 
-LOOP_SECONDS = 2           # how often the main loop runs (seconds)
+LOOP_SECONDS = 1           # how often the main loop runs (seconds) — 1s reduces stop overshoot on fast moves
 MAGIC = 20260920           # ID stamped on our trades so we never touch others
 DEVIATION = 30             # max price slippage allowed, in points
 COMMENT = "xau-basket-scalper"

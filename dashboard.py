@@ -106,6 +106,8 @@ PAGE = """
   .tbl-scroll{ max-height:300px; overflow:auto; }
   .win{ color:var(--green); } .loss{ color:var(--red); }
   .empty{ color:var(--muted); padding:16px; text-align:center; }
+  .hedgebadge{ display:inline-block; margin-left:5px; padding:0 5px; border-radius:4px;
+    font-size:10px; font-weight:700; color:var(--amber); border:1px solid var(--amber); }
   .filters{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   .fbtn{ flex:none; padding:5px 12px; font-size:12px; font-weight:600;
          border-radius:7px; border:1px solid var(--line); background:#21262d;
@@ -257,7 +259,8 @@ async function refresh(){
   pe.textContent = (pnl>=0?'+$':'-$') + Math.abs(pnl).toFixed(2);
   pe.className = 'big ' + (pnl>=0?'g':'r');
   document.getElementById('count').textContent = st.basket_count ?? 0;
-  document.getElementById('side').textContent = st.basket_direction || '—';
+  document.getElementById('side').textContent =
+     (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
   document.getElementById('action').textContent = st.last_action || 'idle';
   document.getElementById('symbol').textContent = st.symbol || '—';
   document.getElementById('px').textContent =
@@ -405,7 +408,8 @@ async function refreshTrades(){
       const cls=t.pnl>=0?'win':'loss';
       const time=(t.closed||'').split(' ')[1]||t.closed;
       const pnl=(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(2);
-      return '<tr><td>'+t.id+'</td><td>'+time+'</td><td>'+t.side+'</td><td>'+t.orders+
+      const hb = t.hedged ? '<span class="hedgebadge">HEDGE</span>' : '';
+      return '<tr><td>'+t.id+'</td><td>'+time+'</td><td>'+t.side+hb+'</td><td>'+t.orders+
              '</td><td>'+fmtDur(t.duration_sec)+'</td><td>'+t.reason+
              '</td><td class="'+cls+'">'+pnl+'</td></tr>';
     }).join('');
@@ -443,7 +447,7 @@ def api_status():
             "GRID_STEP": _eff.get("GRID_STEP", config.GRID_STEP),
             "PROFIT_TARGET": _eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
             "BASKET_STOP": _eff.get("BASKET_STOP", config.BASKET_STOP),
-            "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
+            "TREND_MA_PERIOD": _eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})

@@ -32,12 +32,13 @@ class GridTrendConfirmed(GridTrend):
     def signal(self, ctx):
         """Price vs MA, but only if the MA slope agrees. Else None (skip)."""
         c = ctx.config
-        ma_now = ctx.ma(c.TREND_MA_PERIOD, 0)
+        period = self._p("trend_ma_period", "TREND_MA_PERIOD")
+        ma_now = ctx.ma(period, 0)
         if ma_now is None:
             return None
         base = "BUY" if ctx.mid > ma_now else "SELL"
 
-        ma_prev = ctx.ma(c.TREND_MA_PERIOD, getattr(c, "TREND_SLOPE_LOOKBACK", 3))
+        ma_prev = ctx.ma(period, getattr(c, "TREND_SLOPE_LOOKBACK", 3))
         if ma_prev is None:
             return None
         slope = ma_now - ma_prev

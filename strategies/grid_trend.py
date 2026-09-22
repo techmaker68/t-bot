@@ -34,6 +34,9 @@ class GridTrend(Strategy):
     basket_stop = None
     grid_step = None
     max_trades = None
+    # Trend MA length (bars on config.TIMEFRAME). None = use config.TREND_MA_PERIOD.
+    # Smaller = shorter/faster trend (e.g. 12 on M5 = 1h, 6 = 30m).
+    trend_ma_period = None
 
     # Lot sizing. base_lot None = use config.LOT. lot_step = how much to add to
     # the lot for each deeper grid trade (0.0 = flat = every trade the same size).
@@ -63,12 +66,13 @@ class GridTrend(Strategy):
             "BASKET_STOP": self._p("basket_stop", "BASKET_STOP"),
             "GRID_STEP": self._p("grid_step", "GRID_STEP"),
             "MAX_TRADES": self._p("max_trades", "MAX_TRADES"),
+            "TREND_MA_PERIOD": self._p("trend_ma_period", "TREND_MA_PERIOD"),
             "LOT": lot_display,
         }
 
     def signal(self, ctx):
         """Direction a fresh basket would open now: price vs MA (cross-only)."""
-        ma = ctx.ma(ctx.config.TREND_MA_PERIOD, 0)
+        ma = ctx.ma(self._p("trend_ma_period", "TREND_MA_PERIOD"), 0)
         if ma is None:
             return None
         return "BUY" if ctx.mid > ma else "SELL"

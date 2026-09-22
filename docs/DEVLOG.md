@@ -538,6 +538,209 @@ Verified backend + browser: resolves XAUUSDm; decisions pass at gold scale;
 no JS errors; Targets show +$1/-$10/$2; symbol filter auto-defaults to XAUUSDm
 so the gold v2 history (15 baskets, +$2.63) is shown again. Stopped/armed.
 
+## Step 27 — Owner reverted Strategy 6 (batch scalp / no-stop)
+
+Owner didn't like the no-stop batch scalp and reverted the changes on disk
+(batch_scalp de-registered from strategies/__init__.py + config; `use_stop`
+removed from grid_trend.py). Back to 5 strategies, active = grid_trend_confirmed
+(v2) on gold.
+
+Caught a loose end: the running server was still executing batch_scalp in memory
+(disk revert doesn't restart it), and a no-stop 0.10-lot batch was open at
+-$16.39, still bleeding (no stop to close it). Closed it (recorded as batch_scalp
+manual-stop, ~-$16 realized on demo) and restarted the server so running == disk.
+Verified backend + browser: v2 active, +$1/-$10 stop back, lot 0.01, 5 strategies,
+no JS errors, account flat.
+
+Lesson reinforced: a code revert does NOT affect live positions or the running
+process — always stop/close + restart to fully back out a live change.
+
+## Step 28 — Strategies 6 & 7: faster trend filters
+
+Trade-duration analysis: v2 gold baskets close in ~1 min median, 95% under 5 min
+— but the trend filter uses a 4-hour MA (M5 x 50). Big mismatch. Owner wanted to
+test shorter trends.
+
+Made the trend MA length overridable per strategy:
+- `GridTrend.trend_ma_period` (None = config.TREND_MA_PERIOD). `signal()` in both
+  GridTrend (cross) and GridTrendConfirmed (slope) now use `_p("trend_ma_period",
+  "TREND_MA_PERIOD")`. `params()` exposes it; engine + dashboard show the
+  effective value (so the "Trend MA" tile reflects the active strategy).
+- `strategies/grid_trend_fast1h.py` (v6): trend_ma_period=12 (M5 -> 1h).
+- `strategies/grid_trend_fast30m.py` (v7): trend_ma_period=6 (M5 -> 30m).
+- Both subclass GridTrendConfirmed; share its evaluate + signal (only the period
+  differs). Registered; config STRATEGY=grid_trend_fast1h (v6 active).
+
+Verified backend + browser: periods 50->4.2h, 12->1h, 6->30m; v6/v7 share v2
+evaluate+signal; behavioral proof — same simulated market, v2(4h) picks SELL
+while v6/v7 pick BUY (trend length changes the call); engine loads v6 (MA 12),
+recovers from fault, tags grid_trend_fast1h; in-browser no JS errors, Trend MA
+shows 12, dropdown lists all 7 (v6 ●, v7), stop -$20. v1-v5 unchanged (MA 50).
+
+## Step 29 — Test v7 (30m trend) with -$10 stop
+
+Results check first: with the -$20 stop, both v6 and v2 were net negative
+(break-even win rate ~94%, unreachable) — but v6 (1h trend) win rate 88.9% beat
+v2 (4h) 84.7%, early support for the faster-trend idea. The -$20 stop was the
+profit-killer, not the trend.
+
+Owner: switch to v7 (30m trend) AND drop stop to -$10. Config: STRATEGY=
+grid_trend_fast30m, BASKET_STOP=-10.0. -$10 lowers break-even back to ~91%.
+
+Verified backend + browser: v7 trend MA 6 (=30m), stop -$10, decisions +
+stop-at-$10 all pass; no JS errors, Trend MA tile shows 6, stop -$10. Deployed,
+stopped/armed.
+
+## Step 30 — Loop 2s -> 1s to cut stop overshoot
+
+Three-way trend result: win rate v7(30m) 87.0% > v6(1h) 85.0% > v2(4h) 84.7% —
+faster trend picks direction slightly better (hypothesis supported). BUT all
+three net negative: avg loss ~-$13.4 despite a -$10 stop, because the 2s loop
+missed fast moves (e.g. a -$10 stop basket closed at -$19.65). Overshoot inflates
+avg loss above the stop and keeps break-even (~91%) out of reach.
+
+Fix: LOOP_SECONDS 2 -> 1 (checks twice as often -> less overshoot -> realized
+loss closer to -$10 -> lower break-even). v7 + -$10 stop kept active.
+
+Verified backend + browser: config LOOP_SECONDS=1, imports OK, no JS errors,
+Loop tile shows 1s, stop -$10, trend MA 6. Deployed.
+
+Test to watch: does v7's avg loss shrink toward -$10 (less overshoot) and can it
+clear ~91% break-even? Broader honest note logged: this strategy family has been
+net-negative across all v1-v7 configs so far; if the 1s loop doesn't flip it,
+reconsider the approach rather than keep tuning.
+
+## Step 31 — Cleared trades/stats for a clean measurement
+
+Owner wanted a clean slate to measure v7 + 1s loop from zero. Archived the 244
+records to data/trades_archive_20260921_214041.json (non-destructive, recoverable)
+and reset data/trades.json to []. Verified all strategies show 0 baskets. Bot
+config unchanged (v7 / 30m / -$10 / 1s loop), stopped/armed. New baskets from
+here build a fresh dataset for the overshoot test.
+
+## Step 32 — Strategy 8: Hedge Recovery (mixed-direction basket)
+
+Owner's loss-reduction idea: once the core grid is deep and still losing, add
+opposite (hedge) trades, harvest each hedge when it profits, hold the core until
+the whole thing (open + banked) recovers to +$1, with a hard -$15 backstop.
+Confirmed the Exness demo is a HEDGING account (can hold buy+sell together).
+
+Framework additions (all backward-compatible — existing strategies unaffected):
+- `Decision.CLOSE_ONE(ticket)` — close one position (harvest a hedge).
+- `Context` gains `realized` (profit banked this round) + `total` (pnl+realized)
+  and `last_action_price` (spacing anchor).
+- Engine tracks `_round_realized`, `_round_opened`, `_last_action_price`; new
+  `_harvest_one()` closes a position and banks its profit; `_record_and_close`
+  now records the TRUE round total (open P&L + banked) and resets round state;
+  status `basket_pnl` now shows total incl. banked.
+- `strategies/hedge_recovery.py` (v8): grid core to `hedge_after_trades` (3),
+  then open one opposite hedge per further grid step, harvest at +$0.50, exit at
+  +$1 total or -$15 backstop. Overrides `params()` to show -$15 as the stop.
+
+Verified backend + browser: 7 decision branches (open/grid/hedge/harvest/hold/
+target/backstop) pass; engine banks harvests (+$1.4 over 2), records total
+(-$3 open + $1.4 = -$1.6), resets after close; **v2 regression pass** (still
+records plain open pnl); dry-run loop recovers from fault + clean stop; no JS
+errors, chip v8, stop shows -$15, dropdown lists 8 strategies. Deployed.
+
+Expectation set: harvesting banks real offsetting profit (win rate should rise),
+but the -$10 stop is gone — a sustained trend bleeds toward the bigger -$15
+backstop. Watch the tail: high win rate + occasional -$15 vs the old capped -$10.
+
+## Step 33 — Strategy 9: Hedge Break-even (hedges as pure cushion)
+
+Owner's refinement of v8: hedges should NOT take profit; stack them to cushion
+the drawdown, and close each at BREAK-EVEN as price returns to its entry (never
+a realized loss). Pure survival/delay, not profit.
+
+- `strategies/hedge_breakeven.py` (v9): subclasses HedgeRecovery. Stacks hedges
+  on each adverse grid step (multiple allowed, up to max_trades). Uses
+  strategy-instance state `self._armed` (the strategy object persists across
+  loops) to track hedges that reached `hedge_arm` (+$0.3); closes an armed hedge
+  when its profit falls back to <= `hedge_be_band` (0.0) = break-even. Resets
+  `_armed` on each new round (count==0). Same +$1 target / -$15 backstop.
+- Registered; config STRATEGY=hedge_breakeven.
+
+Honest note logged in the file: break-even hedges net ~0 (minus spread), so they
+don't directly cut the loss — their value is delaying the backstop so the core
+can survive a dip and recover; still depends on price reverting. It's the
+survival-focused counterpart to v8's profit-harvesting, for head-to-head test.
+
+Verified backend + browser: arm->break-even sequence works with instance state
+(arms at +0.6, closes at 0.0), stacking adds 2nd hedge, exits at +$1/-$15, armed
+resets per round; ALL 9 strategies evaluate without exception; engine loop for v9
++ v2 regression run clean; v9 tags correctly; no JS errors, chip v9, stop -$15,
+dropdown lists 9 strategies. v1-v8 unaffected.
+
+## Step 34 — v9 set to 30m trend + 1s loop
+
+Owner: base v9 on v7's settings (30-min trend, 1s loop) so baskets open often
+enough to actually exercise the hedge mechanic. Added trend_ma_period=6 to
+HedgeBreakeven; loop already 1s. Grid unchanged ($2, same as all strategies for
+the core; flips to hedges after 3 core trades). Verified (params + browser):
+trend MA 6, loop 1s, grid $2, backstop -$15, no JS errors. Deployed.
+
+## Step 35 — Mark hedge-oriented baskets
+
+Owner wanted to identify which baskets used hedging. Engine now tracks
+`_round_core_dir` (first trade's direction) and `_round_hedged` (set True when a
+trade opens OPPOSITE the core = a hedge); logged as `add HEDGE #n`. The trade
+record gets a `hedged` bool, and live status carries `basket_hedged`.
+Dashboard: an amber `HEDGE` badge next to the side in the trades table, and the
+Live Basket side shows `BUY ⇄ hedged` when hedging. Reset with the rest of the
+round state on close / when flat.
+
+Confirmed to owner: v9 closes armed hedges ONE BY ONE at break-even as price
+returns through each entry (one close_one per loop pass).
+
+Verified: record hedged=True for a hedged round, False otherwise, resets on
+close; v7/non-hedge default False (regression); imports + no JS errors; badge
+markup/CSS in place. v1-v8 unaffected (they never open opposite trades, so
+hedged stays False).
+
+## Step 36 — v9 hedge starts after 2 core trades (was 3)
+
+Owner: by the time the 3rd trade zone is reached the basket is already ~-$8+,
+leaving little cushion room. Set HedgeBreakeven.hedge_after_trades = 2 so the
+hedge opens after the 2nd core trade. Verified: 1 core -> adds 2nd core; 2 core
+-> opens hedge (SELL). Backend + browser OK, no JS errors. Deployed.
+
+## Step 37 — BUG FIX: hedge grid level shifted after a hedge closed
+
+Owner spotted: after a hedge closes at a level and price returns to that level,
+the next hedge should re-open AT that level, but it was opening one grid step
+BELOW. Cause: the hedge strategies anchored the next add on
+`ctx.last_action_price`, which is updated on CLOSE_ONE (the break-even close), so
+the closed hedge's price became the anchor and the next open needed another full
+grid step down.
+
+Fix: v8 + v9 now anchor on `ctx.worst_entry(core_dir)` = the DEEPEST currently-
+open trade (same as the base grid strategies). When a hedge closes, the anchor
+moves back up to the next open trade, so the vacated level re-opens exactly when
+price falls back to it. Verified: with 2 core (4360/4358) and the 4356 hedge
+closed, price 4356.5 -> HOLD, price back to 4356 -> re-opens a hedge AT 4356 (not
+4354). No churn (break-even close happens at price >= entry, so it doesn't
+immediately re-open). Regression: all 9 evaluate clean, v8/v9/v2 engine loops
+clean, no JS errors. v1-v7 unaffected (already used worst_entry).
+
+## Step 38 — BUG FIX: hedge churn (instant re-open after break-even close)
+
+Owner: hedges "not closing at break-even." Log showed they DID close at
+break-even (e.g. -$0.02) but were re-opened on the very next loop, and the
+re-opened hedge then went underwater (-$2.71) and looked stuck. Cause: the
+open-a-hedge condition (price at/past the level) doesn't check price DIRECTION,
+so at the break-even close moment (price crossing the level the favourable way)
+the condition is still true and re-fires instantly.
+
+Fix: engine now tracks `_prev_mid`; Context exposes `prev_mid`; both hedge
+strategies require price to be moving in the ADVERSE direction (falling for a
+BUY core, rising for a SELL core) to open/re-open. At the break-even close price
+moves the favourable way -> no re-open; it re-opens only when price genuinely
+returns to the level adversely. Verified: BUY core & SELL core both HOLD at the
+break-even-close moment and re-open only on adverse return; all 9 evaluate clean;
+imports + no JS errors. Non-hedge strategies unaffected (they don't use the
+guard and never close mid-basket).
+
 ## Next steps (pending owner)
 
 - [ ] Watch a **DRY_RUN** session to confirm loop logic/logging read correctly.

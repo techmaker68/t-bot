@@ -38,6 +38,12 @@ class TradingEngine:
 
         # Basket lifecycle tracking (for recording each closed round).
         self._round_start = None      # datetime the current basket first opened
+        self._round_realized = 0.0    # profit banked mid-round (harvested hedges)
+        self._round_opened = 0         # count of trades opened this round
+        self._last_action_price = None  # price of last open / harvest (for spacing)
+        self._round_core_dir = None    # direction of the round's first trade
+        self._round_hedged = False     # did this round ever open an opposite trade?
+        self._prev_mid = None          # mid price from the previous loop (direction)
 
         # Live snapshot the UI polls. Updated every loop.
         self.status = {
@@ -70,7 +76,7 @@ class TradingEngine:
                 "GRID_STEP": self._eff.get("GRID_STEP", config.GRID_STEP),
                 "PROFIT_TARGET": self._eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
                 "BASKET_STOP": self._eff.get("BASKET_STOP", config.BASKET_STOP),
-                "TREND_MA_PERIOD": config.TREND_MA_PERIOD,
+                "TREND_MA_PERIOD": self._eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
                 "TIMEFRAME": config.TIMEFRAME,
                 "SYMBOL": config.SYMBOL,
                 "LOOP_SECONDS": config.LOOP_SECONDS,
@@ -187,15 +193,25 @@ class TradingEngine:
         positions = mt5c.our_positions(symbol)
         pnl = mt5c.basket_profit(positions)
         basket_dir = self._basket_direction(positions) if positions else None
+        mid = (tick.bid + tick.ask) / 2
 
-        # Track when a basket first opens, so we can record its duration.
+        # Track round lifecycle. Reset per-round state when flat.
         if positions and self._round_start is None:
             self._round_start = datetime.datetime.now()
         elif not positions:
             self._round_start = None
+            self._round_realized = 0.0
+            self._round_opened = 0
+            self._last_action_price = None
+            self._round_core_dir = None
+            self._round_hedged = False
 
-        # Build the context and ask the strategy what to do.
-        ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config)
+        # Build the context (with banked profit + spacing anchor) and decide.
+        ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
+                      realized=self._round_realized,
+                      last_action_price=self._last_action_price,
+                      prev_mid=self._prev_mid)
+        self._prev_mid = mid      # remember for next loop's direction check
         signal = self.strategy.signal(ctx)          # for the UI's trend display
 
         # refresh live account + market snapshot for the UI
@@ -203,8 +219,10 @@ class TradingEngine:
         self.status.update({
             "bid": tick.bid, "ask": tick.ask,
             "spread": round(tick.ask - tick.bid, 5),
-            "basket_count": len(positions), "basket_pnl": round(pnl, 2),
+            "basket_count": len(positions),
+            "basket_pnl": round(pnl + self._round_realized, 2),  # total incl. banked
             "basket_direction": basket_dir,
+            "basket_hedged": self._round_hedged,
             "trend": signal if signal else "FLAT",
         })
         if acc is not None:
@@ -216,9 +234,23 @@ class TradingEngine:
             self._record_and_close(positions, pnl, decision.reason)
         elif decision.kind == Decision.OPEN:
             self._open(symbol, decision.direction, "open first trade", decision.lot)
+            self._round_opened += 1
+            self._round_core_dir = decision.direction
+            self._last_action_price = mid
         elif decision.kind == Decision.ADD:
+            # a trade opposite the core = a hedge -> mark the round as hedged
+            is_hedge = (self._round_core_dir is not None
+                        and decision.direction != self._round_core_dir)
             self._open(symbol, decision.direction,
-                       f"add grid trade #{len(positions)+1}", decision.lot)
+                       f"{'add HEDGE' if is_hedge else 'add trade'} #{len(positions)+1}",
+                       decision.lot)
+            self._round_opened += 1
+            if is_hedge:
+                self._round_hedged = True
+            self._last_action_price = mid
+        elif decision.kind == Decision.CLOSE_ONE:
+            self._harvest_one(positions, decision.ticket)
+            self._last_action_price = mid
         else:  # HOLD
             self.status["last_action"] = decision.note or "holding"
 
@@ -244,21 +276,46 @@ class TradingEngine:
         self.log(f"Closed {n}/{len(positions)} trades.")
         self.status["last_action"] = f"{why} - closed {n}"
 
-    def _record_and_close(self, positions, pnl, reason):
-        """Close the basket AND save it as one trade round for the stats/table.
+    def _harvest_one(self, positions, ticket):
+        """Close ONE position (a profitable hedge) and bank its profit."""
+        pos = next((p for p in positions if p.ticket == ticket), None)
+        if pos is None:
+            return
+        gain = pos.profit + pos.swap
+        if config.DRY_RUN:
+            self.log(f"DRY-RUN: would harvest hedge #{ticket} (+${gain:.2f}).")
+            self._round_realized += gain
+            self.status["last_action"] = "DRY-RUN harvest hedge"
+            return
+        result = mt5c.close_position(pos)
+        if result is not None and getattr(result, "retcode", None) == mt5.TRADE_RETCODE_DONE:
+            self._round_realized += gain
+            self.log(f"Harvested hedge #{ticket}: +${gain:.2f} banked "
+                     f"(round realized ${self._round_realized:+.2f}).")
+            self.status["last_action"] = f"harvested hedge +${gain:.2f}"
+        else:
+            self.log(f"Harvest of #{ticket} failed: rc={getattr(result,'retcode','n/a')}")
 
-        NOTE: pnl here is the combined floating P&L read just before closing.
-        Real fills at close can differ by a few cents (spread/slippage); good
-        enough for stats. reason is 'target' | 'stop' | 'manual-stop'.
+    def _record_and_close(self, positions, pnl, reason):
+        """Close the WHOLE basket AND save it as one trade round.
+
+        The recorded P&L is the true round total = floating P&L of the open
+        positions being closed PLUS anything already banked this round (harvested
+        hedges). reason is 'target' | 'stop' | 'backstop' | 'manual-stop'.
         """
         side = self._basket_direction(positions)
-        orders = len(positions)
+        # orders = total trades opened this round (harvested ones already closed)
+        orders = self._round_opened or len(positions)
         opened = self._round_start or datetime.datetime.now()
         closed = datetime.datetime.now()
 
+        total = pnl + self._round_realized      # true round result
+
         label = {"target": "TARGET HIT", "stop": "BASKET STOP",
-                 "manual-stop": "MANUAL STOP"}.get(reason, reason)
-        self._close_all(positions, f"{label} (${pnl:+.2f})")
+                 "backstop": "BACKSTOP HIT", "manual-stop": "MANUAL STOP"}.get(reason, reason)
+        realized_note = (f" [+${self._round_realized:.2f} banked]"
+                         if self._round_realized else "")
+        self._close_all(positions, f"{label} (${total:+.2f}{realized_note})")
 
         record = {
             "symbol": self.status.get("symbol"),
@@ -268,11 +325,18 @@ class TradingEngine:
             "opened": opened.strftime("%Y-%m-%d %H:%M:%S"),
             "closed": closed.strftime("%Y-%m-%d %H:%M:%S"),
             "duration_sec": int((closed - opened).total_seconds()),
-            "pnl": round(pnl, 2),
-            "outcome": "win" if pnl >= 0 else "loss",
+            "pnl": round(total, 2),
+            "outcome": "win" if total >= 0 else "loss",
             "reason": reason,
+            "hedged": self._round_hedged,      # did this basket use hedge trades?
         }
+        pnl = total     # so the log line below shows the true total
         self._round_start = None
+        self._round_realized = 0.0
+        self._round_opened = 0
+        self._last_action_price = None
+        self._round_core_dir = None
+        self._round_hedged = False
         # Persist + refresh stats. Wrapped so a storage hiccup can never stop
         # trading (the basket is already closed by this point).
         try:

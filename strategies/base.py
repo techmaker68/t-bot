@@ -15,17 +15,20 @@ it in strategies/__init__.py.
 
 class Decision:
     """What the strategy wants the engine to do this tick."""
-    HOLD = "hold"      # do nothing
-    OPEN = "open"      # open the first trade of a new basket (needs direction)
-    ADD = "add"        # add one grid trade to the open basket (needs direction)
-    CLOSE = "close"    # close the whole basket (needs reason)
+    HOLD = "hold"          # do nothing
+    OPEN = "open"          # open the first trade of a new basket (needs direction)
+    ADD = "add"            # add one trade to the basket (needs direction)
+    CLOSE = "close"        # close the WHOLE basket (needs reason)
+    CLOSE_ONE = "close_one"  # close ONE position by ticket (e.g. harvest a hedge)
 
-    def __init__(self, kind=HOLD, direction=None, reason=None, note=None, lot=None):
+    def __init__(self, kind=HOLD, direction=None, reason=None, note=None,
+                 lot=None, ticket=None):
         self.kind = kind
         self.direction = direction     # 'BUY' | 'SELL'
         self.reason = reason           # e.g. 'target' | 'stop' (for CLOSE)
         self.note = note               # short human note for the UI (for HOLD)
         self.lot = lot                 # volume for OPEN/ADD (None = engine default)
+        self.ticket = ticket           # position ticket for CLOSE_ONE
 
     @classmethod
     def hold(cls, note=None):
@@ -43,21 +46,35 @@ class Decision:
     def close(cls, reason):
         return cls(cls.CLOSE, reason=reason)
 
+    @classmethod
+    def close_one(cls, ticket, note=None):
+        return cls(cls.CLOSE_ONE, ticket=ticket, note=note)
+
 
 class Context:
     """Everything a strategy needs to decide, for one tick."""
 
     def __init__(self, symbol, tick, positions, pnl, basket_direction,
-                 mt5c, config):
+                 mt5c, config, realized=0.0, last_action_price=None,
+                 prev_mid=None):
         self.symbol = symbol
         self.tick = tick
         self.bid = tick.bid
         self.ask = tick.ask
         self.mid = (tick.bid + tick.ask) / 2
         self.positions = positions
-        self.pnl = pnl
+        self.pnl = pnl                        # floating P&L of OPEN positions
         self.count = len(positions)
         self.direction = basket_direction     # side of the open basket, or None
+        # realized = profit already BANKED this round (e.g. from harvested
+        # hedges). total = pnl + realized is the true round P&L for exits.
+        self.realized = realized
+        self.total = pnl + realized
+        # price of the last trade opened / hedge harvested this round (for
+        # spacing the next add). None until the first trade opens.
+        self.last_action_price = last_action_price
+        # mid price from the previous loop, for a price-direction check.
+        self.prev_mid = prev_mid
         self._mt5c = mt5c
         self.config = config
 
