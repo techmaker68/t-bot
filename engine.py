@@ -32,6 +32,11 @@ class TradingEngine:
 
         # The active strategy (decides open/add/close; engine does the rest).
         self.strategy = strategies.get_strategy(config.STRATEGY, config)
+        self.strategy.log = self.log
+        self._position_ids = set()
+        self._deal_totals = {}
+        self._closing_reason = None
+        self._history_ready = True
         # Effective tunables (strategy overrides win over config defaults).
         self._eff = (self.strategy.params()
                      if hasattr(self.strategy, "params") else {})
@@ -99,6 +104,9 @@ class TradingEngine:
         try:
             acc, is_demo = mt5c.connect()
             symbol = mt5c.resolve_symbol()
+            if (self.strategy.key == "hedge_breakeven"
+                    and acc.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING):
+                raise SystemExit("Hedge Break-even requires a hedging account")
         except SystemExit as e:
             self.log(f"STARTUP FAILED: {e}")
             self.status["running"] = False
@@ -140,9 +148,13 @@ class TradingEngine:
             if not config.DRY_RUN and mt5c.is_connected():
                 try:
                     positions = mt5c.our_positions(symbol)
-                    if positions:
+                    if positions or self._position_ids:
                         pnl = mt5c.basket_profit(positions)
                         self._record_and_close(positions, pnl, "manual-stop")
+                        if self._closing_reason is not None:
+                            self.log("STOPPED WITH PENDING CLOSURE/ACCOUNTING: "
+                                     "check MT5 positions and history; restart recovery "
+                                     "is not implemented.")
                 except Exception as e:
                     self.log(f"Close-on-stop error: {e!r}")
 
@@ -195,16 +207,21 @@ class TradingEngine:
         basket_dir = self._basket_direction(positions) if positions else None
         mid = (tick.bid + tick.ask) / 2
 
-        # Track round lifecycle. Reset per-round state when flat.
+        # Position identifiers survive ticket changes inside this process.
+        for position in positions:
+            self._position_ids.add(position.identifier)
+        self._history_ready = self._reconcile_deals(positions)
+
         if positions and self._round_start is None:
             self._round_start = datetime.datetime.now()
-        elif not positions:
-            self._round_start = None
-            self._round_realized = 0.0
-            self._round_opened = 0
-            self._last_action_price = None
-            self._round_core_dir = None
-            self._round_hedged = False
+
+        # A whole-basket close stays latched until flat and reconciled.
+        if self._closing_reason is not None:
+            self._record_and_close(positions, pnl, self._closing_reason)
+            return
+        if not positions and self._position_ids:
+            self._record_and_close([], 0.0, "external-close")
+            return
 
         # Build the context (with banked profit + spacing anchor) and decide.
         ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
@@ -212,7 +229,11 @@ class TradingEngine:
                       last_action_price=self._last_action_price,
                       prev_mid=self._prev_mid)
         self._prev_mid = mid      # remember for next loop's direction check
-        signal = self.strategy.signal(ctx)          # for the UI's trend display
+        try:
+            signal = self.strategy.signal(ctx)  # display failure must not skip exits
+        except Exception as exc:
+            self.log(f"Trend display unavailable: {exc!r}")
+            signal = None
 
         # refresh live account + market snapshot for the UI
         acc = mt5.account_info()
@@ -230,10 +251,15 @@ class TradingEngine:
 
         # Execute the strategy's decision.
         decision = self.strategy.evaluate(ctx)
+        if (not self._history_ready
+                and decision.kind in (Decision.OPEN, Decision.ADD)):
+            self.status["last_action"] = "waiting for deal reconciliation"
+            return
         if decision.kind == Decision.CLOSE:
             self._record_and_close(positions, pnl, decision.reason)
         elif decision.kind == Decision.OPEN:
-            self._open(symbol, decision.direction, "open first trade", decision.lot)
+            if not self._open(symbol, decision.direction, "open first trade", decision.lot):
+                return
             self._round_opened += 1
             self._round_core_dir = decision.direction
             self._last_action_price = mid
@@ -241,15 +267,16 @@ class TradingEngine:
             # a trade opposite the core = a hedge -> mark the round as hedged
             is_hedge = (self._round_core_dir is not None
                         and decision.direction != self._round_core_dir)
-            self._open(symbol, decision.direction,
-                       f"{'add HEDGE' if is_hedge else 'add trade'} #{len(positions)+1}",
-                       decision.lot)
+            if not self._open(symbol, decision.direction,
+                              f"{'add HEDGE' if is_hedge else 'add trade'} #{len(positions)+1}",
+                              decision.lot):
+                return
             self._round_opened += 1
             if is_hedge:
                 self._round_hedged = True
             self._last_action_price = mid
         elif decision.kind == Decision.CLOSE_ONE:
-            self._harvest_one(positions, decision.ticket)
+            self._harvest_one(positions, decision.ticket, decision.note)
             self._last_action_price = mid
         else:  # HOLD
             self.status["last_action"] = decision.note or "holding"
@@ -265,6 +292,7 @@ class TradingEngine:
         rc = getattr(r, "retcode", "n/a")
         self.log(f"{why}: {direction} {vol} -> retcode={rc}")
         self.status["last_action"] = f"{why} (rc={rc})"
+        return rc in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL)
 
     def _close_all(self, positions, why):
         self.log(f"{why}. Closing {len(positions)} trades.")
@@ -276,76 +304,106 @@ class TradingEngine:
         self.log(f"Closed {n}/{len(positions)} trades.")
         self.status["last_action"] = f"{why} - closed {n}"
 
-    def _harvest_one(self, positions, ticket):
-        """Close ONE position (a profitable hedge) and bank its profit."""
+    def _reconcile_deals(self, positions):
+        """Recompute deal cash flows; never accumulate the same deal twice.
+
+        Scope: hedging accounts, no INOUT deals, no restart reconstruction.
+        Unknown/delayed history blocks additions and final recording, not exits.
+        """
+        live = {p.identifier: p.volume for p in positions}
+        ready = True
+        for identifier in self._position_ids:
+            deals = mt5.history_deals_get(position=identifier)
+            if not deals:
+                ready = False
+                continue
+            deals = {d.ticket: d for d in deals}.values()
+            if any(d.entry == mt5.DEAL_ENTRY_INOUT for d in deals):
+                raise RuntimeError("Netting/reversal deals unsupported; use hedging account")
+            incoming = sum(d.volume for d in deals if d.entry == mt5.DEAL_ENTRY_IN)
+            outgoing = sum(d.volume for d in deals
+                           if d.entry in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_OUT_BY))
+            expected = live.get(identifier, 0.0)
+            if incoming <= 0 or abs(incoming - outgoing - expected) > 1e-8:
+                ready = False
+                continue
+            cash = sum(d.profit + d.swap + d.commission + d.fee for d in deals)
+            if self._deal_totals.get(identifier) != cash:
+                self.log(f"DEALS RECONCILED position {identifier}: "
+                         f"net cash {cash:+.2f}; remaining volume {expected:.2f}")
+            self._deal_totals[identifier] = cash
+        self._round_realized = sum(self._deal_totals.values())
+        if not ready:
+            self.status["last_action"] = "deal history pending; additions blocked"
+        return ready
+
+    def _harvest_one(self, positions, ticket, reason=None):
         pos = next((p for p in positions if p.ticket == ticket), None)
         if pos is None:
             return
-        gain = pos.profit + pos.swap
+        self._position_ids.add(pos.identifier)
+        self.log(f"HEDGE CLOSE REQUEST #{ticket}: {reason}; "
+                 f"floating snapshot {pos.profit + pos.swap:+.2f}")
         if config.DRY_RUN:
-            self.log(f"DRY-RUN: would harvest hedge #{ticket} (+${gain:.2f}).")
-            self._round_realized += gain
-            self.status["last_action"] = "DRY-RUN harvest hedge"
+            self.log(f"DRY-RUN: would close #{ticket}; no cash booked")
             return
         result = mt5c.close_position(pos)
-        if result is not None and getattr(result, "retcode", None) == mt5.TRADE_RETCODE_DONE:
-            self._round_realized += gain
-            self.log(f"Harvested hedge #{ticket}: +${gain:.2f} banked "
-                     f"(round realized ${self._round_realized:+.2f}).")
-            self.status["last_action"] = f"harvested hedge +${gain:.2f}"
-        else:
-            self.log(f"Harvest of #{ticket} failed: rc={getattr(result,'retcode','n/a')}")
+        rc = getattr(result, "retcode", None)
+        self.log(f"HEDGE CLOSE RESULT #{ticket}: rc={rc}; "
+                 f"deal={getattr(result, 'deal', None)}; "
+                 f"comment={getattr(result, 'comment', '')}")
+        # Actual history and the next position snapshot confirm execution.
+        # Strategy keeps the close latched if rejected or partially filled.
+        current = mt5c.our_positions(pos.symbol)
+        self._history_ready = self._reconcile_deals(current)
+        if not any(p.ticket == ticket for p in current):
+            self.log(f"HEDGE POSITION GONE #{ticket}; "
+                     f"history_ready={self._history_ready}")
 
     def _record_and_close(self, positions, pnl, reason):
-        """Close the WHOLE basket AND save it as one trade round.
+        if config.DRY_RUN:
+            self.log(f"DRY-RUN: would close basket ({reason}); no record written")
+            return
+        self._closing_reason = self._closing_reason or reason
+        for p in positions:
+            self._position_ids.add(p.identifier)
+        if positions:
+            self._close_all(positions, f"BASKET CLOSE {self._closing_reason}")
+        current = mt5c.our_positions(self.status["symbol"])
+        self._history_ready = self._reconcile_deals(current)
+        if current or not self._history_ready:
+            self.status["last_action"] = "basket closure/reconciliation pending"
+            return
 
-        The recorded P&L is the true round total = floating P&L of the open
-        positions being closed PLUS anything already banked this round (harvested
-        hedges). reason is 'target' | 'stop' | 'backstop' | 'manual-stop'.
-        """
-        side = self._basket_direction(positions)
-        # orders = total trades opened this round (harvested ones already closed)
-        orders = self._round_opened or len(positions)
         opened = self._round_start or datetime.datetime.now()
         closed = datetime.datetime.now()
-
-        total = pnl + self._round_realized      # true round result
-
-        label = {"target": "TARGET HIT", "stop": "BASKET STOP",
-                 "backstop": "BACKSTOP HIT", "manual-stop": "MANUAL STOP"}.get(reason, reason)
-        realized_note = (f" [+${self._round_realized:.2f} banked]"
-                         if self._round_realized else "")
-        self._close_all(positions, f"{label} (${total:+.2f}{realized_note})")
-
+        total = self._round_realized
         record = {
             "symbol": self.status.get("symbol"),
             "strategy": self.strategy.key,
-            "side": side,
-            "orders": orders,
+            "side": self._round_core_dir or "UNKNOWN",
+            "orders": self._round_opened or len(self._position_ids),
             "opened": opened.strftime("%Y-%m-%d %H:%M:%S"),
             "closed": closed.strftime("%Y-%m-%d %H:%M:%S"),
             "duration_sec": int((closed - opened).total_seconds()),
             "pnl": round(total, 2),
             "outcome": "win" if total >= 0 else "loss",
-            "reason": reason,
-            "hedged": self._round_hedged,      # did this basket use hedge trades?
+            "reason": self._closing_reason,
+            "hedged": self._round_hedged,
         }
-        pnl = total     # so the log line below shows the true total
+        # Retain the pending round if writing fails; do not open a new one.
+        store.append_trade(record)
+        self.log(f"Recorded reconciled round #{record.get('id', '?')}: {total:+.2f}")
         self._round_start = None
         self._round_realized = 0.0
         self._round_opened = 0
         self._last_action_price = None
         self._round_core_dir = None
         self._round_hedged = False
-        # Persist + refresh stats. Wrapped so a storage hiccup can never stop
-        # trading (the basket is already closed by this point).
-        try:
-            store.append_trade(record)
-            self.status["stats"] = store.compute_stats(store.load_trades())
-            self.log(f"Recorded round #{record.get('id','?')}: {side} x{orders} "
-                     f"= ${pnl:+.2f} ({record['outcome']}).")
-        except Exception as e:
-            self.log(f"Could not persist round (trade still closed fine): {e!r}")
+        self._position_ids.clear()
+        self._deal_totals.clear()
+        self._closing_reason = None
+        self.status["stats"] = store.compute_stats(store.load_trades())
 
     def _sleep(self):
         # Sleep in small slices so the kill switch feels responsive.

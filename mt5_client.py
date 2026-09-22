@@ -87,7 +87,9 @@ def moving_average(symbol, period, shift=0):
 
 def our_positions(symbol):
     """All open positions on this symbol that WE opened (matched by magic)."""
-    positions = mt5.positions_get(symbol=symbol) or []
+    positions = mt5.positions_get(symbol=symbol)
+    if positions is None:
+        raise RuntimeError(f"positions_get failed: {mt5.last_error()}")
     return [p for p in positions if p.magic == config.MAGIC]
 
 
@@ -181,12 +183,6 @@ def close_all(positions):
         result = close_position(p)
         if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
             closed += 1
-        else:
-            # Retry once after a short pause (price may have moved / requote).
-            time.sleep(0.3)
-            result = close_position(p)
-            if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
-                closed += 1
     return closed
 
 

@@ -1,35 +1,21 @@
 """
-Strategy 9 — "Hedge Break-even"
+Strategy 9 — experimental core-only profit target.
 
-A variant of Strategy 8 (Hedge Recovery) with a different hedge philosophy: the
-hedges are pure CUSHION, never profit-takers.
+Core direction stays fixed for the entire basket.
 
-DIFFERENCE FROM v8
-  - v8 HARVESTS each hedge at +$0.50 (banks profit, removes the cushion).
-  - v9 lets hedges STACK and stay open to cushion the drawdown continuously, then
-    closes each one at BREAK-EVEN as price comes back to its entry (banks nothing,
-    but never turns a hedge into a realized loss).
+Hedge volume cannot exceed core volume. An armed hedge receives
+a close instruction when its floating P&L falls to the configured
+exit band. Execution can still produce a loss.
 
-HOW IT WORKS
-  1. Grid the core (buys) to `hedge_after_trades` (3).
-  2. On each further adverse step, open ANOTHER opposite hedge (they stack up).
-  3. Each hedge is "armed" once it reaches `hedge_arm` profit (i.e. price has
-     fallen meaningfully below it).
-  4. When an armed hedge's profit falls back to ~`hedge_be_band` (price returned
-     to its entry), close it — at break-even. Hedges unwind oldest-first as price
-     recovers, never eating into the core's recovery.
-  5. Exit everything at +$1 total (open + banked), or the -$15 hard backstop.
-
-HONEST NOTE
-  Break-even hedges contribute ~0 to the final P&L (minus a little spread each),
-  so they do not directly reduce the loss — their value is DELAYING the backstop
-  so the core can survive a dip and recover to break-even. Best case is ~flat or
-  +$1; it still depends on price reverting. Demo experiment vs v8.
-
-CONFIG USED
-  Inherits target/backstop/grid/trend from Strategy 8. Its own: hedge_arm,
-  hedge_be_band.
+IMPORTANT:
+- Start with no existing bot positions.
+- An unknown basket after restart is managed only by the total
+  backstop; additions and individual closes are blocked.
+- Reliable restart recovery requires persisted engine basket state.
+- ctx.total must contain correctly reconciled realized + floating P&L.
 """
+
+import math
 
 from .base import Decision
 from .hedge_recovery import HedgeRecovery
@@ -38,76 +24,264 @@ from .hedge_recovery import HedgeRecovery
 class HedgeBreakeven(HedgeRecovery):
     key = "hedge_breakeven"
     name = "Hedge Break-even (v9)"
-    description = ("Hedges stack to cushion the drawdown and are closed at "
-                  "break-even as price returns; +$1 target, -$15 backstop.")
+    description = (
+        "Fixed core direction; volume-capped hedges; "
+        "$1 core floating target; total basket backstop."
+    )
 
-    trend_ma_period = 6    # 30-min trend (6 x M5), like v7 — opens baskets faster
-    hedge_after_trades = 2  # start hedging after 2 core trades (more cushion room)
-    hedge_arm = 0.3        # $ profit a hedge must reach before we watch it
-    hedge_be_band = 0.0    # close an armed hedge when its profit falls to <= this
+    trend_ma_period = 6
+
+    hedge_after_trades = 2
+    hedge_arm = 0.10
+
+    # Begin requesting closure slightly above zero.
+    # This is a buffer, NOT a guarantee of a non-negative fill.
+    hedge_be_band = 0.05
+    hedge_unarmed_stop = -0.10  # demo starting value, account currency
+
+    # 1.0 permits full hedging, but never net opposite exposure.
+    # A fully hedged basket largely locks its directional P&L
+    # until a hedge is removed.
+    max_hedge_ratio = 1.0
 
     def __init__(self, config):
         super().__init__(config)
-        self._armed = set()   # tickets of hedges that have reached hedge_arm
+        if not 0 <= self.hedge_be_band < self.hedge_arm:
+            raise ValueError("Require 0 <= hedge_be_band < hedge_arm")
+        if self.hedge_unarmed_stop >= 0:
+            raise ValueError("hedge_unarmed_stop must be negative")
+        self.log = lambda message: None  # engine supplies ticket-level logger
+        self._reset()
+
+    def _reset(self):
+        self._core_dir = None
+        self._pending_core_dir = None
+        self._core_tickets = set()
+        self._hedge_tickets = set()
+        self._armed = set()
+        self._closing = {}
+        self._hedging_started = False
+
+    @staticmethod
+    def _position_direction(position):
+        if position.type == 0:
+            return "BUY"
+        if position.type == 1:
+            return "SELL"
+        return None
+
+    @staticmethod
+    def _position_pnl(position):
+        return float(position.profit) + float(position.swap)
 
     def evaluate(self, ctx):
-        grid = self._p("grid_step", "GRID_STEP")
-        base_lot = self._p("base_lot", "LOT")
-        max_trades = self._p("max_trades", "MAX_TRADES")
+        positions = list(ctx.positions)
 
-        # 1) No positions -> reset armed set, open the core.
-        if ctx.count == 0:
-            self._armed = set()
+        # This assumes the engine distinguishes a successful empty
+        # position query from an API failure. The strategy cannot
+        # repair an API failure that the engine disguises as [].
+        if ctx.count != len(positions):
+            return Decision.hold("inconsistent position snapshot")
+
+        # No positions: prepare a new basket.
+        if not positions:
+            self._reset()
+
             direction = self.signal(ctx)
-            if direction is None:
+            if direction not in ("BUY", "SELL"):
                 return Decision.hold("no confirmed trend")
+
+            base_lot = float(self._p("base_lot", "LOT"))
+            if not math.isfinite(base_lot) or base_lot <= 0:
+                return Decision.hold("invalid base lot")
+
+            # Do not classify a basket as opened yet.
+            # Confirm direction from the next position snapshot.
+            self._pending_core_dir = direction
             return Decision.open(direction, base_lot)
 
-        total = ctx.total
-        if total >= self.profit_target:
-            return Decision.close("target")
-        if total <= self.backstop:
-            return Decision.close("backstop")
+        total = float(ctx.total)
+        if not math.isfinite(total):
+            return Decision.hold("invalid basket P&L")
 
-        # 2) Core = majority side; hedges = the opposite side.
-        buys = [p for p in ctx.positions if p.type == 0]
-        sells = [p for p in ctx.positions if p.type == 1]
-        if len(buys) >= len(sells):
-            core_dir, core, hedges, hedge_dir = "BUY", buys, sells, "SELL"
+        # Whole-basket exits always take priority.
+        # if total <= self.backstop:
+        #     return Decision.close("backstop")
+
+        # Confirm the original core from positions following our
+        # initial OPEN decision. Never use the majority side.
+        if self._core_dir is None:
+            expected = self._pending_core_dir
+
+            if expected is None:
+                return Decision.hold(
+                    "unknown basket after restart: "
+                    "backstop only; recovery state required"
+                )
+
+            if any(
+                self._position_direction(p) != expected
+                for p in positions
+            ):
+                return Decision.hold(
+                    "unexpected positions after initial entry"
+                )
+
+            self._core_dir = expected
+            self._pending_core_dir = None
+
+        core_dir = self._core_dir
+        hedge_dir = "SELL" if core_dir == "BUY" else "BUY"
+
+        core = []
+        hedges = []
+
+        for position in positions:
+            direction = self._position_direction(position)
+
+            if direction == core_dir:
+                core.append(position)
+            elif direction == hedge_dir:
+                hedges.append(position)
+            else:
+                return Decision.hold("unknown position type")
+
+        current_core_tickets = {p.ticket for p in core}
+        current_hedge_tickets = {p.ticket for p in hedges}
+
+        # A ticket must never change its assigned role.
+        if (
+            self._core_tickets & current_hedge_tickets
+            or self._hedge_tickets & current_core_tickets
+        ):
+            return Decision.hold("position role mismatch")
+
+        self._core_tickets = current_core_tickets
+        self._hedge_tickets = current_hedge_tickets
+
+        # Forget closed hedge tickets, never arm core tickets.
+        self._armed.intersection_update(current_hedge_tickets)
+        self._closing = {t: r for t, r in self._closing.items()
+                         if t in current_hedge_tickets}
+        if hedges:
+            self._hedging_started = True
+
+        # If the original core disappeared, do not turn remaining
+        # hedges into a new core. Request complete basket closure.
+        if not core:
+            return Decision.close("core_missing")
+
+        # Experimental take-profit: ignore hedge cash flows for this trigger.
+        # Still close ALL positions and record their actual combined result.
+        # Basket exits depend only on the original core positions.
+        # Hedge cash flows remain included in actual recorded basket P&L.
+        core_profit = sum(self._position_pnl(p) for p in core)
+
+        if not math.isfinite(core_profit):
+            return Decision.hold("invalid core P&L")
+
+        # self.backstop remains -15.00, inherited from HedgeRecovery.
+        if core_profit <= self.backstop:
+            self.log(
+                f"CORE STOP HIT: core floating {core_profit:+.2f}; "
+                f"basket total {total:+.2f}; closing ALL positions"
+            )
+            return Decision.close("core_stop")
+
+        if core_profit >= self.profit_target:
+            self.log(
+                f"CORE TARGET HIT: core floating {core_profit:+.2f}; "
+                f"basket total {total:+.2f}; closing ALL positions"
+            )
+            return Decision.close("core_target")
+
+        # BUY core: lower SELL entries are encountered first
+        # during recovery upward.
+        #
+        # SELL core: higher BUY entries are encountered first
+        # during recovery downward.
+        ordered_hedges = sorted(
+            hedges,
+            key=lambda p: (p.price_open, p.ticket),
+            reverse=(core_dir == "SELL"),
+        )
+
+        # Finish previously requested exits before considering new ones.
+        for hedge in ordered_hedges:
+            if hedge.ticket in self._closing:
+                return Decision.close_one(
+                    hedge.ticket, note=self._closing[hedge.ticket])
+
+        for hedge in ordered_hedges:
+            profit = self._position_pnl(hedge)
+            reason = None
+            if hedge.ticket in self._armed and profit <= self.hedge_be_band:
+                reason = "armed hedge recovery exit"
+            elif (hedge.ticket not in self._armed
+                  and profit <= self.hedge_unarmed_stop):
+                reason = "unarmed hedge loss exit"
+            if reason:
+                self._closing[hedge.ticket] = reason
+                self.log(f"HEDGE EXIT TRIGGER #{hedge.ticket}: {reason}; "
+                         f"observed P&L {profit:+.2f}")
+                return Decision.close_one(hedge.ticket, note=reason)
+
+        grid = float(self._p("grid_step", "GRID_STEP"))
+        base_lot = float(self._p("base_lot", "LOT"))
+        max_trades = int(self._p("max_trades", "MAX_TRADES"))
+
+        if (
+            not math.isfinite(grid)
+            or grid <= 0
+            or not math.isfinite(base_lot)
+            or base_lot <= 0
+            or max_trades < 1
+        ):
+            return Decision.hold("invalid grid configuration")
+
+        if len(positions) >= max_trades:
+            return Decision.hold("maximum open positions reached")
+
+        # Preserve the original deepest-open-entry spacing rule.
+        prices = [float(p.price_open) for p in positions]
+        anchor = min(prices) if core_dir == "BUY" else max(prices)
+
+        # No addition without an observed adverse movement.
+        if ctx.prev_mid is None:
+            return Decision.hold("waiting for price direction")
+
+        if core_dir == "BUY":
+            moving_adverse = ctx.mid < ctx.prev_mid
+            at_next_level = ctx.mid <= anchor - grid
         else:
-            core_dir, core, hedges, hedge_dir = "SELL", sells, buys, "BUY"
+            moving_adverse = ctx.mid > ctx.prev_mid
+            at_next_level = ctx.mid >= anchor + grid
 
-        # 3) Arm hedges that reached the arm profit; forget any closed tickets.
-        self._armed &= {p.ticket for p in ctx.positions}
-        for h in hedges:
-            if (h.profit + h.swap) >= self.hedge_arm:
-                self._armed.add(h.ticket)
+        if not (moving_adverse and at_next_level):
+            return Decision.hold(
+                f"core {len(core)} / hedges {len(hedges)} "
+                f"/ armed {len(self._armed)} / total ${total:.2f}"
+            )
 
-        # 4) Close an armed hedge that has returned to break-even.
-        for h in hedges:
-            if h.ticket in self._armed and (h.profit + h.swap) <= self.hedge_be_band:
-                return Decision.close_one(h.ticket, note="hedge break-even")
+        # Build the initial core only before hedging begins.
+        if len(core) < self.hedge_after_trades:
+            if self._hedging_started:
+                return Decision.hold(
+                    "core reduced while hedged: no automatic refill"
+                )
+            return Decision.add(core_dir, base_lot)
 
-        # 5) Add a trade on a further adverse move (core first, then STACK hedges).
-        # Anchor on the DEEPEST currently-open trade (not the last action). When
-        # a hedge closes, this moves back up to the next open trade, so the level
-        # it vacated re-opens as soon as price falls back to it (fixed grid
-        # levels) — rather than skipping a grid step below the closed hedge.
-        anchor = ctx.worst_entry(core_dir)
-        # Only open when price is at/past the next level AND moving in the
-        # ADVERSE direction (falling for a BUY core, rising for a SELL core).
-        # This stops a hedge from instantly re-opening the moment it closes at
-        # break-even (when price is moving the favourable way through the level).
-        moving_adverse = (ctx.prev_mid is None or
-                          (core_dir == "BUY" and ctx.mid < ctx.prev_mid) or
-                          (core_dir == "SELL" and ctx.mid > ctx.prev_mid))
-        adverse = moving_adverse and (
-            (core_dir == "BUY" and ctx.mid <= anchor - grid) or
-            (core_dir == "SELL" and ctx.mid >= anchor + grid))
-        if adverse and len(ctx.positions) < max_trades:
-            if len(core) < self.hedge_after_trades:
-                return Decision.add(core_dir, base_lot)      # grid the core
-            return Decision.add(hedge_dir, base_lot)          # stack another hedge
+        core_volume = sum(float(p.volume) for p in core)
+        hedge_volume = sum(float(p.volume) for p in hedges)
 
-        return Decision.hold(f"core {len(core)} / hedge {len(hedges)} "
-                             f"/ armed {len(self._armed)} / total ${total:.2f}")
+        permitted_hedge_volume = (
+            core_volume * self.max_hedge_ratio
+        )
+
+        if hedge_volume + base_lot > permitted_hedge_volume + 1e-9:
+            return Decision.hold(
+                f"hedge volume cap: "
+                f"{hedge_volume:.2f}/{permitted_hedge_volume:.2f} lots"
+            )
+
+        return Decision.add(hedge_dir, base_lot)
