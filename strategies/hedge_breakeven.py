@@ -61,6 +61,10 @@ class HedgeBreakeven(HedgeRecovery):
         self._armed = set()
         self._closing = {}
         self._hedging_started = False
+        # Deepest (most adverse) price any hedge has been opened at THIS round.
+        # Persists after a hedge closes, so a new hedge only opens on a genuine
+        # new extreme (anti-churn). None until the first hedge opens.
+        self._deepest_hedge_price = None
 
     @staticmethod
     def _position_direction(position):
@@ -165,6 +169,15 @@ class HedgeBreakeven(HedgeRecovery):
                          if t in current_hedge_tickets}
         if hedges:
             self._hedging_started = True
+            # Record the deepest hedge entry seen (retained after it closes).
+            deepest_now = (min(p.price_open for p in hedges) if core_dir == "BUY"
+                           else max(p.price_open for p in hedges))
+            if self._deepest_hedge_price is None:
+                self._deepest_hedge_price = deepest_now
+            elif core_dir == "BUY":
+                self._deepest_hedge_price = min(self._deepest_hedge_price, deepest_now)
+            else:
+                self._deepest_hedge_price = max(self._deepest_hedge_price, deepest_now)
 
         # If the original core disappeared, do not turn remaining
         # hedges into a new core. Request complete basket closure.
@@ -270,6 +283,21 @@ class HedgeBreakeven(HedgeRecovery):
                     "core reduced while hedged: no automatic refill"
                 )
             return Decision.add(core_dir, base_lot)
+
+        # New-extreme-only (anti-churn): once a hedge has been opened this round,
+        # a new hedge may only open a full grid step BEYOND the deepest hedge so
+        # far — i.e. on a genuine new low/high, not when price oscillates back to
+        # a level a stopped hedge already used.
+        if self._deepest_hedge_price is not None:
+            beyond_deepest = (
+                (core_dir == "BUY" and ctx.mid <= self._deepest_hedge_price - 1)
+                or (core_dir == "SELL" and ctx.mid >= self._deepest_hedge_price + 1)
+            )
+            if not beyond_deepest:
+                return Decision.hold(
+                    f"no new extreme beyond deepest hedge "
+                    f"{self._deepest_hedge_price:.2f}"
+                )
 
         core_volume = sum(float(p.volume) for p in core)
         hedge_volume = sum(float(p.volume) for p in hedges)
