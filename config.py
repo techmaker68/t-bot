@@ -70,14 +70,14 @@ TIMEFRAME = "M5"
 #                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "hedge_breakeven"
+STRATEGY = "grid_trend_fast30m"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # THE STRATEGY NUMBERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-LOT = 0.01                 # lot size PER individual trade
+LOT = 0.1                 # lot size PER individual trade
 MAX_TRADES = 10            # maximum trades open at once (grid depth cap)
 
 # Grid spacing, in GOLD PRICE dollars. The bot adds the next 0.01 trade only
@@ -88,11 +88,11 @@ GRID_STEP = 2.0
 
 # Take-profit for the WHOLE basket combined, in ACCOUNT dollars.
 # When (sum of all open trades' profit) >= this, the bot closes everything.
-PROFIT_TARGET = 1.0
+PROFIT_TARGET = 5.0
 
 # Hard stop for the WHOLE basket combined, in ACCOUNT dollars (negative number).
 # When combined P&L <= this, the bot closes everything to cap the loss.
-BASKET_STOP = -10.0
+BASKET_STOP = -20.0
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
@@ -109,6 +109,6 @@ TREND_SLOPE_LOOKBACK = 3
 # ─────────────────────────────────────────────────────────────────────────────
 
 LOOP_SECONDS = 1           # how often the main loop runs (seconds) — 1s reduces stop overshoot on fast moves
-MAGIC = 20260920           # ID stamped on our trades so we never touch others
+MAGIC = 9232601           # ID stamped on our trades so we never touch others
 DEVIATION = 30             # max price slippage allowed, in points
 COMMENT = "xau-basket-scalper"

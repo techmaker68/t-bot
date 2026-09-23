@@ -284,15 +284,100 @@ class TradingEngine:
     # -- actions ------------------------------------------------------------
     def _open(self, symbol, direction, why, lot=None):
         vol = config.LOT if lot is None else lot
-        if config.DRY_RUN:
-            self.log(f"DRY-RUN: would {why} ({direction} {vol}).")
-            self.status["last_action"] = f"DRY-RUN {why}"
-            return
-        r = mt5c.open_trade(symbol, direction, vol)
+        prepare = getattr(self.strategy, "prepare_order", None)
+
+        if prepare is None:
+            # Existing strategies retain their original execution path.
+            if config.DRY_RUN:
+                self.log(
+                    f"DRY-RUN: would {why} ({direction} {vol})."
+                )
+                self.status["last_action"] = f"DRY-RUN {why}"
+                return False
+
+            r = mt5c.open_trade(symbol, direction, vol)
+
+        else:
+            try:
+                request = prepare(symbol, direction, vol)
+            except Exception as exc:
+                self.log(f"Entry skipped: {exc}")
+                self.status["last_action"] = str(exc)
+                return False
+
+            if config.DRY_RUN:
+                self.log(
+                    f"DRY-RUN {direction}: "
+                    f"SL={request['sl']} TP={request['tp']}"
+                )
+                self.status["last_action"] = (
+                    "dry-run protected entry"
+                )
+                return False
+
+            check = mt5.order_check(request)
+
+            if check is None or check.retcode != 0:
+                self.log(
+                    f"Protected order check failed: {check}"
+                )
+                self.status["last_action"] = (
+                    "order check rejected"
+                )
+                return False
+
+            # If submission raises or times out, do not blindly resend.
+            self.strategy._entry_blocked = True
+            r = mt5.order_send(request)
+
+            uncertain = (
+                mt5.TRADE_RETCODE_TIMEOUT,
+                mt5.TRADE_RETCODE_CONNECTION,
+                mt5.TRADE_RETCODE_PLACED,
+            )
+
+            if r is None or r.retcode in uncertain:
+                self.log(
+                    f"Uncertain order outcome: {r}. "
+                    "Check MT5 before restarting."
+                )
+                self.status["last_action"] = (
+                    "uncertain order; entries blocked"
+                )
+                return False
+
+            self.strategy._entry_blocked = False
+
+            if r.retcode in (
+                mt5.TRADE_RETCODE_DONE,
+                mt5.TRADE_RETCODE_DONE_PARTIAL,
+            ):
+                # New position on a hedging account, starting flat.
+                # Track immediately even if broker SL/TP closes it
+                # before the next engine iteration.
+                if r.order:
+                    self._position_ids.add(r.order)
+                    self._round_start = datetime.datetime.now()
+                else:
+                    self.strategy._entry_blocked = True
+
+                self.log(
+                    f"Protected entry: "
+                    f"SL={request['sl']} TP={request['tp']}"
+                )
+
         rc = getattr(r, "retcode", "n/a")
-        self.log(f"{why}: {direction} {vol} -> retcode={rc}")
+
+        self.log(
+            f"{why}: {direction} {vol} -> retcode={rc}"
+        )
+
         self.status["last_action"] = f"{why} (rc={rc})"
-        return rc in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL)
+
+        return rc in (
+            mt5.TRADE_RETCODE_DONE,
+            mt5.TRADE_RETCODE_DONE_PARTIAL,
+        )
 
     def _close_all(self, positions, why):
         self.log(f"{why}. Closing {len(positions)} trades.")

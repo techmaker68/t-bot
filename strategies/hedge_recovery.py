@@ -41,9 +41,10 @@ class HedgeRecovery(GridTrendConfirmed):
                   "hedge's profit; recovers to +$1 or a -$15 hard backstop.")
 
     profit_target = 1.0
-    backstop = -15.0            # hard floor on TOTAL (open + banked)
+    backstop = -3.0             # hard floor on TOTAL (open + banked)
     hedge_after_trades = 3      # core trades before hedging starts
     hedge_harvest = 0.5         # $ profit at which a hedge is closed (harvested)
+    trend_ma_period = 6         # M5 x 6 = 30-minute trend (faster, more responsive)
 
     def params(self):
         p = super().params()
