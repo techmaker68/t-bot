@@ -70,7 +70,7 @@ TIMEFRAME = "M5"
 #                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "grid_trend_fast30m"
+STRATEGY = "trend_ride"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

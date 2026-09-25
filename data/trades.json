@@ -574,5 +574,21 @@
     "account": 472615615,
     "equity_after": 13758.32,
     "id": 36
+  },
+  {
+    "symbol": "XAUUSDm",
+    "strategy": "trend_ride",
+    "side": "BUY",
+    "orders": 1,
+    "opened": "2026-09-25 19:28:18",
+    "closed": "2026-09-25 19:29:01",
+    "duration_sec": 42,
+    "pnl": -3.87,
+    "outcome": "loss",
+    "reason": "trend_reversed",
+    "hedged": false,
+    "account": 472615615,
+    "equity_after": 13699.38,
+    "id": 37
   }
 ]
