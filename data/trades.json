@@ -66,7 +66,7 @@
   {
     "symbol": "XAUUSDm",
     "strategy": "grid_trend_fast30m",
-    "side": "BUY",
+    "side": "SELL",
     "orders": 1,
     "opened": "2026-09-25 17:58:02",
     "closed": "2026-09-25 17:58:19",
