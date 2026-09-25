@@ -11,6 +11,7 @@ it (and closes the basket if not in dry-run).
 This UI is local-only (binds to 127.0.0.1) — it is not exposed to the internet.
 """
 
+import logging
 import threading
 from collections import deque
 
@@ -23,6 +24,10 @@ import strategies
 from engine import TradingEngine
 
 app = Flask(__name__)
+
+# Silence Flask/werkzeug's per-request access log ("GET /api/status 200 -")
+# so the terminal shows only the bot's own trading log. Errors (500s) still show.
+logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 
 @app.before_request
