@@ -70,14 +70,14 @@ TIMEFRAME = "M5"
 #                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "grid_trend_fast30m"
+STRATEGY = "grid_pip_scalp"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # THE STRATEGY NUMBERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-LOT = 0.1                 # lot size PER individual trade
+LOT = 1                 # lot size PER individual trade
 MAX_TRADES = 10            # maximum trades open at once (grid depth cap)
 
 # Grid spacing, in GOLD PRICE dollars. The bot adds the next 0.01 trade only
@@ -92,7 +92,7 @@ PROFIT_TARGET = 5.0
 
 # Hard stop for the WHOLE basket combined, in ACCOUNT dollars (negative number).
 # When combined P&L <= this, the bot closes everything to cap the loss.
-BASKET_STOP = -20.0
+BASKET_STOP = -100.0
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.

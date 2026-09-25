@@ -17,6 +17,7 @@ from .grid_trend_fast30m import GridTrendFast30m
 from .hedge_recovery import HedgeRecovery
 from .hedge_breakeven import HedgeBreakeven
 from .pullback_scalp import PullbackScalp
+from .grid_pip_scalp import GridPipScalp
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
     GridTrend.key: GridTrend,
@@ -29,6 +30,7 @@ _STRATEGY_CLASSES = {
     HedgeRecovery.key: HedgeRecovery,
     HedgeBreakeven.key: HedgeBreakeven,
     PullbackScalp.key: PullbackScalp,
+    GridPipScalp.key: GridPipScalp,
 }
 
 
