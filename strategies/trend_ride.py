@@ -1,29 +1,29 @@
 """
-Strategy 12 — "Trend Ride"
+Strategy 12 — "Trend Ride" (with trailing profit-lock + smart re-entry)
 
-Enter ONE trade in the confirmed trend direction and HOLD it until the trend
-REVERSES, then close. No grid, no fixed profit target: the exit is the trend
-flip itself, so winners run for as long as the trend lasts and a trade is cut
-when the trend turns against it.
+Enter ONE trade in the confirmed trend direction. Two ways out:
+  * TREND REVERSAL — the slope-confirmed trend flips to the opposite side.
+    The trade closes and the next loop opens the FLIP (opposite direction).
+  * TRAILING PROFIT-LOCK — once the trade is far enough in profit it arms a
+    trailing stop; if it then gives back too much from its peak it closes,
+    banking the winner instead of riding it all the way back down at the turn.
 
-When the trend flips, the basket closes; the next loop opens a fresh trade in
-the NEW direction (subject to the engine's new-basket delay) — i.e. it flips.
-
-HOW IT DECIDES
-  Direction comes from the same slope-confirmed trend as Strategy 2/7:
-  price above a rising MA -> BUY, below a falling MA -> SELL, otherwise neutral.
-  (A manual trend override from the dashboard still wins.)
+RE-ENTRY (the important part)
+  After a trailing-lock (or hard-stop) exit, the trend is usually still valid,
+  but we do NOT re-enter immediately — that would just churn spread on a normal
+  pullback. Instead we wait for the trend to PROVE it resumed: price must make a
+  NEW extreme beyond the closed trade's peak (a new high for BUY, new low for
+  SELL). A genuine trend REVERSAL, by contrast, opens the opposite side at once.
 
 HONEST CAVEAT
-  Trend-following pays off only when trends persist: a few big wins, many small
-  whipsaw losses in chop. The MA period is the key dial — shorter reacts faster
-  but whipsaws more; longer rides bigger moves but gives back more at the turn.
-  There is NO fixed stop by default (the reversal is the exit); set `hard_stop`
-  to a negative dollar amount if you want a safety cap on a single trade.
+  No rule perfectly separates a pullback from a reversal. Sometimes the trailing
+  lock exits and the trend resumes a hair later without you (a miss); sometimes
+  it saves you from giving a winner back. The trail settings are the dial:
+  tighter give-back locks more but exits earlier; looser rides longer.
 
 CONFIG USED
-  trend_ma_period (its own, default 12 = 1h), TREND_SLOPE_LOOKBACK, LOT.
-  GRID_STEP / PROFIT_TARGET / BASKET_STOP are NOT used (no grid, no fixed target).
+  trend_ma_period (own, default 12 = 1h), TREND_SLOPE_LOOKBACK, LOT.
+  GRID_STEP / PROFIT_TARGET / BASKET_STOP from config.py are NOT used.
 """
 
 from .base import Decision
@@ -33,61 +33,122 @@ from .grid_trend_confirmed import GridTrendConfirmed
 class TrendRide(GridTrendConfirmed):
     key = "trend_ride"
     name = "Trend Ride (v12)"
-    description = ("One position in the confirmed trend; holds with no target "
-                  "until the trend reverses, then flips. No grid.")
+    description = ("One position in the confirmed trend; trailing profit-lock "
+                  "on winners, flips on reversal, re-enters on a new extreme.")
 
     trend_ma_period = 12       # M5 x 12 = 1-hour trend (tunable: 6=30m, 50=4h)
 
     # True  = also close when the trend becomes unclear (price/slope disagree).
-    # False = hold through neutral; only close on a genuine opposite flip.
+    # False = hold through neutral; only close on a real flip or the trail lock.
     exit_on_neutral = False
 
-    # Safety stop on the SINGLE open trade, in account dollars (must be negative).
-    # This is a CATASTROPHE CAP, not the primary exit — the trend reversal is.
-    # Keep it WIDER than normal trend drawdown so it doesn't cut winners early.
-    # Rule of thumb by trend length: ~-6 for 30m, ~-10 for 1h, ~-18 for 4h.
-    # Set to None to disable it entirely (reversal-only exit).
+    # Optional hard safety stop on the trade, in account dollars (must be < 0).
+    # None = no fixed stop. The trailing lock and reversal are the real exits.
     hard_stop = None
+
+    # Trailing profit-lock (in account dollars, on the single open trade):
+    #   arm once floating profit first reaches `trail_start`, then close if it
+    #   gives back `trail_giveback` from its highest point. The peak keeps
+    #   trailing up while the trend runs, so a strong move is NOT capped.
+    #   Set trail_start = None to disable the lock (reversal-only exit).
+    trail_start = 1.5
+    trail_giveback = 0.5
 
     def __init__(self, config):
         super().__init__(config)
         if self.hard_stop is not None and self.hard_stop >= 0:
             raise ValueError("hard_stop must be negative (a loss) or None")
+        if self.trail_start is not None and (
+                self.trail_start <= 0 or self.trail_giveback <= 0):
+            raise ValueError("trail_start and trail_giveback must be positive")
+        self._reset_trade()
+        # {"dir","level"}: after a same-direction lock/stop, hold that direction
+        # out until price makes a new extreme beyond `level`. None = no gate.
+        self._reenter_gate = None
+
+    def _reset_trade(self):
+        self._ticket = None
+        self._peak_pnl = None
+        self._peak_price = None
+        self._armed = False
 
     def params(self):
-        # Dashboard display: no grid, single position, exit is the trend flip.
         return {
-            "PROFIT_TARGET": 0,                     # no fixed target
-            "BASKET_STOP": self.hard_stop or 0,     # 0 = none; reversal is the exit
-            "GRID_STEP": 0,                         # no grid
+            "PROFIT_TARGET": self.trail_start or 0,   # shown as the trail arm level
+            "BASKET_STOP": self.hard_stop or 0,       # 0 = none
+            "GRID_STEP": 0,                           # no grid
             "MAX_TRADES": 1,
             "TREND_MA_PERIOD": self._p("trend_ma_period", "TREND_MA_PERIOD"),
             "LOT": self._p("base_lot", "LOT"),
         }
 
+    def _arm_reentry_gate(self, direction):
+        # Only re-enter `direction` once price beats this trade's peak (resume).
+        if self._peak_price is not None:
+            self._reenter_gate = {"dir": direction, "level": self._peak_price}
+
     def evaluate(self, ctx):
         want = self.signal(ctx)   # BUY / SELL / None (respects manual override)
 
-        # Flat -> open one trade if a trend is confirmed.
+        # ---- Flat: decide whether to open ----
         if ctx.count == 0:
-            if want in ("BUY", "SELL"):
-                return Decision.open(want, self._p("base_lot", "LOT"))
-            return Decision.hold("no confirmed trend")
+            self._reset_trade()
 
-        # Holding -> manage the single position.
+            if want not in ("BUY", "SELL"):
+                return Decision.hold("no confirmed trend")
+
+            gate = self._reenter_gate
+            if gate is not None and gate["dir"] == want:
+                # Same trend we locked out of: wait for a fresh push past the peak.
+                resumed = ((want == "BUY" and ctx.mid >= gate["level"]) or
+                           (want == "SELL" and ctx.mid <= gate["level"]))
+                if not resumed:
+                    return Decision.hold(
+                        f"{want} paused; waiting for a new extreme past "
+                        f"{gate['level']:.2f}")
+
+            # A flip to the opposite side, or a confirmed resume -> open.
+            self._reenter_gate = None
+            return Decision.open(want, self._p("base_lot", "LOT"))
+
+        # ---- Holding: manage the single position ----
         held = ctx.direction
+        pos = ctx.positions[0]
 
-        # Optional hard safety stop on the open trade.
+        if self._ticket != pos.ticket:          # new trade -> start tracking it
+            self._ticket = pos.ticket
+            self._peak_pnl = ctx.pnl
+            self._peak_price = ctx.mid
+            self._armed = False
+
+        if ctx.pnl > self._peak_pnl:
+            self._peak_pnl = ctx.pnl
+        self._peak_price = (max(self._peak_price, ctx.mid) if held == "BUY"
+                            else min(self._peak_price, ctx.mid))
+
+        # 1) Hard safety stop (optional). Gate same-direction re-entry.
         if self.hard_stop is not None and ctx.pnl <= self.hard_stop:
+            self._arm_reentry_gate(held)
             return Decision.close("hard_stop")
 
-        # Trend reversed to the opposite side -> close.
-        # (Next loop the engine opens a fresh trade in the new direction = flip.)
+        # 2) Trend reversal -> close and flip (opposite opens next loop, no gate).
         if want is not None and want != held:
+            self._reenter_gate = None
             return Decision.close("trend_reversed")
 
-        # Trend went unclear -> optionally close.
+        # 3) Trailing profit-lock: arm at trail_start, exit on giveback from peak.
+        if self.trail_start is not None:
+            if not self._armed and self._peak_pnl >= self.trail_start:
+                self._armed = True
+            if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
+                self._arm_reentry_gate(held)
+                return Decision.close("trail_lock")
+
+        # 4) Optional: close when the trend goes unclear.
         if want is None and self.exit_on_neutral:
+            self._reenter_gate = None
             return Decision.close("trend_lost")
 
-        return Decision.hold(f"riding {held} / pnl ${ctx.pnl:.2f}")
+        return Decision.hold(
+            f"riding {held} / pnl ${ctx.pnl:.2f} / peak ${self._peak_pnl:.2f}"
+            + (" [locked]" if self._armed else ""))
