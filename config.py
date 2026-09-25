@@ -92,7 +92,7 @@ PROFIT_TARGET = 1.0
 
 # Hard stop for the WHOLE basket combined, in ACCOUNT dollars (negative number).
 # When combined P&L <= this, the bot closes everything to cap the loss.
-BASKET_STOP = -30.0
+BASKET_STOP = -10.0
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
@@ -123,7 +123,7 @@ COMMENT = "xau-basket-scalper"
 # "0.0.0.0"   = reachable over the network / by a tester. If you set this,
 #               ALSO set DASHBOARD_PASSWORD below and open the port only to the
 #               tester (firewall) or serve it through a tunnel (ngrok/Cloudflare).
-DASHBOARD_HOST = "127.0.0.1"
+DASHBOARD_HOST = "0.0.0.0"
 DASHBOARD_PORT = 5000
 
 # Blank = no login (fine for local/RDP use). Set a shared password to require a

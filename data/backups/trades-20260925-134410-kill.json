@@ -1,0 +1,18 @@
+[
+  {
+    "symbol": "XAUUSDm",
+    "strategy": "grid_trend_fast30m",
+    "side": "UNKNOWN",
+    "orders": 1,
+    "opened": "2026-09-25 13:41:46",
+    "closed": "2026-09-25 13:42:25",
+    "duration_sec": 39,
+    "pnl": 2.07,
+    "outcome": "win",
+    "reason": "target",
+    "hedged": false,
+    "account": 472615615,
+    "equity_after": 13855.83,
+    "id": 1
+  }
+]
