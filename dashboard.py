@@ -15,7 +15,7 @@ import threading
 from collections import deque
 
 from datetime import date, timedelta
-from flask import Flask, jsonify, render_template_string, request
+from flask import Flask, jsonify, render_template_string, request, Response
 
 import config
 import store
@@ -23,6 +23,24 @@ import strategies
 from engine import TradingEngine
 
 app = Flask(__name__)
+
+
+@app.before_request
+def _require_password():
+    """Optional shared-password gate on EVERY route.
+
+    Off when config.DASHBOARD_PASSWORD is blank (local/RDP use). When set — which
+    you should do whenever the dashboard is bound to the network — the browser
+    prompts for a login and any request without the right password is refused.
+    """
+    pw = (getattr(config, "DASHBOARD_PASSWORD", "") or "").strip()
+    if not pw:
+        return  # auth disabled
+    auth = request.authorization
+    if auth is None or (auth.password or "") != pw:
+        return Response(
+            "Authentication required.", 401,
+            {"WWW-Authenticate": 'Basic realm="XAU Scalper Dashboard"'})
 
 # Shared state between the web requests and the bot thread.
 LOGS = deque(maxlen=400)          # recent log lines for the UI
@@ -116,6 +134,15 @@ PAGE = """
   #dayPick, #stratPick, #symPick{ padding:5px 8px; font-size:12px; border-radius:7px;
             cursor:pointer; border:1px solid var(--line); background:#21262d;
             color:var(--txt); font-family:inherit; }
+  .mrow{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0;
+         border-bottom:1px dashed #21262d; }
+  .mrow:last-child{ border-bottom:0; }
+  .mlabel{ width:92px; color:var(--muted); text-transform:uppercase;
+           font-size:11px; letter-spacing:.05em; }
+  .minp{ width:96px; padding:5px 8px; font-size:12px; border-radius:7px;
+         border:1px solid var(--line); background:#21262d; color:var(--txt);
+         font-family:inherit; }
+  #manual.disabled{ opacity:.45; pointer-events:none; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -162,6 +189,34 @@ PAGE = """
 <div class="buttons">
   <button id="start" onclick="act('start')">▶ START</button>
   <button id="kill"  onclick="killIt()">■ KILL SWITCH (stop &amp; close all)</button>
+</div>
+
+<div class="full">
+  <div class="panel" id="manual">
+    <h2>Manual controls <span id="mstate" style="color:var(--muted)">(start the engine to use)</span></h2>
+    <div class="mrow">
+      <span class="mlabel">Trend</span>
+      <button class="fbtn" id="tr-auto" onclick="setTrend('auto')">AUTO</button>
+      <button class="fbtn" id="tr-buy"  onclick="setTrend('buy')">BUY</button>
+      <button class="fbtn" id="tr-sell" onclick="setTrend('sell')">SELL</button>
+      <span id="trendcur" class="m" style="margin-left:6px"></span>
+    </div>
+    <div class="mrow">
+      <span class="mlabel">Price range</span>
+      <input class="minp" id="rlow"  type="number" step="0.01" placeholder="low">
+      <input class="minp" id="rhigh" type="number" step="0.01" placeholder="high">
+      <button class="fbtn" onclick="applyRange()">Apply</button>
+      <button class="fbtn" onclick="clearRange()">Clear (auto)</button>
+      <span id="rangecur" class="m" style="margin-left:6px"></span>
+    </div>
+    <div class="mrow">
+      <span class="mlabel">Order now</span>
+      <button class="fbtn" id="mbuy"  style="border-color:var(--green);color:var(--green)" onclick="manualOrder('buy')">▲ BUY</button>
+      <button class="fbtn" id="msell" style="border-color:var(--red);color:var(--red)" onclick="manualOrder('sell')">▼ SELL</button>
+      <button class="fbtn" id="mclose" style="border-color:var(--amber);color:var(--amber)" onclick="closeBasket()">✕ CLOSE BASKET</button>
+      <span class="m" style="margin-left:6px">manual orders ignore the price range</span>
+    </div>
+  </div>
 </div>
 
 <div id="log"></div>
@@ -231,6 +286,50 @@ async function act(what){
 function killIt(){
   if(confirm('Stop the bot and CLOSE ALL open trades now?')) act('stop');
 }
+async function post(path){
+  const r = await fetch(path, {method:'POST'});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(j && j.ok===false && j.msg) alert('Not applied: '+j.msg);
+  refresh();
+}
+function setTrend(mode){ post('/api/trend/'+mode); }
+function applyRange(){
+  const lo=document.getElementById('rlow').value, hi=document.getElementById('rhigh').value;
+  if(lo===''||hi===''){ alert('Enter both low and high.'); return; }
+  post('/api/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi));
+}
+function clearRange(){ post('/api/range/clear'); }
+function manualOrder(side){
+  if(confirm('Open a '+side.toUpperCase()+' order now on the current strategy?'))
+    post('/api/order/'+side);
+}
+function closeBasket(){
+  if(confirm('Close the current basket now? (engine keeps running)'))
+    post('/api/close');
+}
+let rangeFocused=false;   // don't overwrite the inputs while the user types
+['rlow','rhigh'].forEach(id=>{
+  document.addEventListener('focusin', e=>{ if(e.target.id===id) rangeFocused=true; });
+  document.addEventListener('focusout', e=>{ if(e.target.id===id) rangeFocused=false; });
+});
+function updateManual(st){
+  const running = !!st.running;
+  document.getElementById('manual').className = 'panel' + (running?'':' disabled');
+  document.getElementById('mstate').textContent = running ? '' : '(start the engine to use)';
+  const ov = st.trend_override || null;   // null = auto
+  document.getElementById('tr-auto').className = 'fbtn' + (ov===null?' active':'');
+  document.getElementById('tr-buy').className  = 'fbtn' + (ov==='BUY'?' active':'');
+  document.getElementById('tr-sell').className = 'fbtn' + (ov==='SELL'?' active':'');
+  document.getElementById('trendcur').textContent =
+     'current: ' + (ov ? ('MANUAL '+ov) : 'auto');
+  const pr = st.price_range || null;
+  document.getElementById('rangecur').textContent =
+     pr ? ('active: '+pr[0]+' – '+pr[1]) : 'auto (no range)';
+  if(!rangeFocused && pr){
+    document.getElementById('rlow').value = pr[0];
+    document.getElementById('rhigh').value = pr[1];
+  }
+}
 function color(line){
   if(/TARGET HIT|Closed/.test(line)) return 'g';
   if(/STOP|FAILED|KILL/.test(line)) return 'r';
@@ -284,6 +383,7 @@ async function refresh(){
   document.getElementById('warn').textContent = st.dry_run
      ? 'DRY-RUN mode: the bot logs decisions but sends no real orders. Set DRY_RUN=False in config.py to place demo orders.'
      : 'LIVE ORDERS mode on a ' + (st.is_demo?'DEMO':'REAL') + ' account.';
+  updateManual(st);
   const log = document.getElementById('log');
   const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   log.innerHTML = s.logs.map(l=>'<span class="'+color(l)+'">'+
@@ -568,6 +668,87 @@ def api_stop():
     return jsonify({"ok": True})
 
 
+def _need_engine():
+    """The live engine if it is running, else None (manual controls need it)."""
+    return _engine if (_engine is not None and _is_running()) else None
+
+
+@app.route("/api/trend/<mode>", methods=["POST"])
+def api_trend(mode):
+    """Manual trend override: auto | buy | sell."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        value = {"buy": "BUY", "sell": "SELL"}.get(mode.lower())  # else -> auto
+        eng.set_trend_override(value)
+        _log_sink(f"[UI] Manual trend set to {value or 'AUTO'}.")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/range", methods=["POST"])
+def api_range():
+    """Set the manual entry price band. low/high from form or query."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        try:
+            low = float(request.values["low"])
+            high = float(request.values["high"])
+        except (KeyError, ValueError, TypeError):
+            return jsonify({"ok": False, "msg": "invalid range"})
+        eng.set_price_range(low, high)
+        _log_sink(f"[UI] Manual price range set to {min(low,high)}-{max(low,high)}.")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/range/clear", methods=["POST"])
+def api_range_clear():
+    """Clear the price band back to auto."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        eng.set_price_range(None, None)
+        _log_sink("[UI] Manual price range cleared (auto).")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/order/<side>", methods=["POST"])
+def api_order(side):
+    """Open a market order instantly (buy|sell); ignores the price range."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        direction = {"buy": "BUY", "sell": "SELL"}.get(side.lower())
+        if direction is None:
+            return jsonify({"ok": False, "msg": "bad side"})
+        eng.queue_command("open", direction)
+        _log_sink(f"[UI] Manual {direction} order queued.")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/close", methods=["POST"])
+def api_close():
+    """Close the current basket now, WITHOUT stopping the engine."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        eng.queue_command("close")
+        _log_sink("[UI] Manual close-basket queued.")
+    return jsonify({"ok": True})
+
+
 if __name__ == "__main__":
-    print("Dashboard at http://127.0.0.1:5000  (Ctrl-C to quit the server)")
-    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+    host = getattr(config, "DASHBOARD_HOST", "127.0.0.1")
+    port = int(getattr(config, "DASHBOARD_PORT", 5000))
+    pw = (getattr(config, "DASHBOARD_PASSWORD", "") or "").strip()
+    where = "127.0.0.1" if host in ("127.0.0.1", "localhost") else host
+    print(f"Dashboard at http://{where}:{port}  (Ctrl-C to quit the server)")
+    if host not in ("127.0.0.1", "localhost") and not pw:
+        print("WARNING: bound to the network with NO password set. "
+              "Set DASHBOARD_PASSWORD in config.py before sharing.")
+    app.run(host=host, port=port, debug=False, threaded=True)

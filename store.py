@@ -8,12 +8,15 @@ data/trades.json. Writes are atomic (write temp file, then replace).
 """
 
 import os
+import re
 import time
 import json
+import shutil
 import threading
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 TRADES_FILE = os.path.join(DATA_DIR, "trades.json")
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 
 # Reentrant lock: append_trade() holds it AND calls load_trades(), and every
 # reader (dashboard) also takes it. This serializes reads against the write's
@@ -78,6 +81,33 @@ def append_trade(record):
             # Give up on persisting this one record rather than crash.
             pass
     return record
+
+
+def backup_trades(reason=None):
+    """Snapshot the current trades file into data/backups/ as a timestamped COPY.
+
+    A copy, NOT a move: the live trades.json (and the dashboard's running stats)
+    is left intact, and every backup accumulates a full point-in-time history for
+    later analysis. Returns the backup path, or None if there was nothing to back
+    up or the copy failed. Never raises (must not be able to crash a shutdown).
+    """
+    with _lock:
+        if not os.path.exists(TRADES_FILE):
+            return None
+        try:
+            os.makedirs(BACKUP_DIR, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            tag = ("-" + re.sub(r"[^A-Za-z0-9]+", "", reason)) if reason else ""
+            dest = os.path.join(BACKUP_DIR, f"trades-{stamp}{tag}.json")
+            # If two backups land in the same second, keep both.
+            n = 1
+            while os.path.exists(dest):
+                dest = os.path.join(BACKUP_DIR, f"trades-{stamp}{tag}-{n}.json")
+                n += 1
+            shutil.copy2(TRADES_FILE, dest)
+            return dest
+        except OSError:
+            return None
 
 
 def compute_stats(trades):

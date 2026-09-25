@@ -72,6 +72,9 @@ class GridTrend(Strategy):
 
     def signal(self, ctx):
         """Direction a fresh basket would open now: price vs MA (cross-only)."""
+        override = getattr(ctx, "trend_override", None)
+        if override in ("BUY", "SELL"):
+            return override      # manual trend from the dashboard wins
         ma = ctx.ma(self._p("trend_ma_period", "TREND_MA_PERIOD"), 0)
         if ma is None:
             return None

@@ -56,7 +56,7 @@ class Context:
 
     def __init__(self, symbol, tick, positions, pnl, basket_direction,
                  mt5c, config, realized=0.0, last_action_price=None,
-                 prev_mid=None):
+                 prev_mid=None, trend_override=None):
         self.symbol = symbol
         self.tick = tick
         self.bid = tick.bid
@@ -75,6 +75,9 @@ class Context:
         self.last_action_price = last_action_price
         # mid price from the previous loop, for a price-direction check.
         self.prev_mid = prev_mid
+        # Manual trend override from the dashboard: 'BUY'/'SELL' forces new-basket
+        # direction; None = auto (strategy decides normally).
+        self.trend_override = trend_override
         self._mt5c = mt5c
         self.config = config
 

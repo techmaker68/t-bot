@@ -70,14 +70,14 @@ TIMEFRAME = "M5"
 #                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "grid_pip_scalp"
+STRATEGY = "grid_trend_fast30m"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # THE STRATEGY NUMBERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-LOT = 1                 # lot size PER individual trade
+LOT = 0.01                 # lot size PER individual trade
 MAX_TRADES = 10            # maximum trades open at once (grid depth cap)
 
 # Grid spacing, in GOLD PRICE dollars. The bot adds the next 0.01 trade only
@@ -88,11 +88,11 @@ GRID_STEP = 2.0
 
 # Take-profit for the WHOLE basket combined, in ACCOUNT dollars.
 # When (sum of all open trades' profit) >= this, the bot closes everything.
-PROFIT_TARGET = 5.0
+PROFIT_TARGET = 1.0
 
 # Hard stop for the WHOLE basket combined, in ACCOUNT dollars (negative number).
 # When combined P&L <= this, the bot closes everything to cap the loss.
-BASKET_STOP = -100.0
+BASKET_STOP = -30.0
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
@@ -109,6 +109,23 @@ TREND_SLOPE_LOOKBACK = 3
 # ─────────────────────────────────────────────────────────────────────────────
 
 LOOP_SECONDS = 1           # how often the main loop runs (seconds) — 1s reduces stop overshoot on fast moves
+NEW_BASKET_DELAY_SEC = 2   # wait this many seconds after a basket closes before opening a NEW basket (0 = off; manual orders ignore it)
 MAGIC = 9232601           # ID stamped on our trades so we never touch others
 DEVIATION = 30             # max price slippage allowed, in points
 COMMENT = "xau-basket-scalper"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DASHBOARD HOSTING  (only matters when you serve the web UI to another machine)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# "127.0.0.1" = local only (safe default; view via RDP on the server).
+# "0.0.0.0"   = reachable over the network / by a tester. If you set this,
+#               ALSO set DASHBOARD_PASSWORD below and open the port only to the
+#               tester (firewall) or serve it through a tunnel (ngrok/Cloudflare).
+DASHBOARD_HOST = "127.0.0.1"
+DASHBOARD_PORT = 5000
+
+# Blank = no login (fine for local/RDP use). Set a shared password to require a
+# login on EVERY page/route — do this whenever DASHBOARD_HOST is not 127.0.0.1.
+DASHBOARD_PASSWORD = "tradebot666"

@@ -49,6 +49,14 @@ class TradingEngine:
         self._round_core_dir = None    # direction of the round's first trade
         self._round_hedged = False     # did this round ever open an opposite trade?
         self._prev_mid = None          # mid price from the previous loop (direction)
+        self._basket_closed_at = None  # time.time() the last basket finished (new-basket delay)
+
+        # -- manual overrides / commands (set from the dashboard) ------------
+        # These sit ON TOP of the strategy: when unset, nothing changes.
+        self._ctl_lock = threading.Lock()
+        self._trend_override = None     # None = auto | 'BUY' | 'SELL'
+        self._price_range = None        # None = auto | (low, high) entry band
+        self._commands = []             # queued ('open','BUY'/'SELL') / ('close',)
 
         # Live snapshot the UI polls. Updated every loop.
         self.status = {
@@ -70,6 +78,8 @@ class TradingEngine:
             "basket_pnl": 0.0,
             "basket_direction": None,
             "last_action": "idle",
+            "trend_override": None,       # None = auto (manual trend from UI)
+            "price_range": None,          # None = auto (manual entry band from UI)
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -97,6 +107,75 @@ class TradingEngine:
     def _basket_direction(self, positions):
         # Direction of the open basket (all trades share one side).
         return "BUY" if positions[0].type == mt5.POSITION_TYPE_BUY else "SELL"
+
+    # -- manual control surface (thread-safe; called from the dashboard) -----
+    def set_trend_override(self, value):
+        """Force new-basket direction: 'BUY'/'SELL', or anything else = auto."""
+        v = value if value in ("BUY", "SELL") else None
+        with self._ctl_lock:
+            self._trend_override = v
+
+    def set_price_range(self, low, high):
+        """Only open NEW baskets while mid is in [low, high]. None,None = clear."""
+        with self._ctl_lock:
+            if low is None or high is None:
+                self._price_range = None
+            else:
+                lo, hi = float(low), float(high)
+                self._price_range = (min(lo, hi), max(lo, hi))
+
+    def queue_command(self, kind, direction=None):
+        """Queue a manual action executed on the next loop tick."""
+        if kind not in ("open", "close"):
+            return
+        d = direction if direction in ("BUY", "SELL") else None
+        with self._ctl_lock:
+            self._commands.append((kind, d))
+
+    def _read_trend_override(self):
+        with self._ctl_lock:
+            return self._trend_override
+
+    def _read_price_range(self):
+        with self._ctl_lock:
+            return self._price_range
+
+    def _next_command(self):
+        with self._ctl_lock:
+            return self._commands.pop(0) if self._commands else None
+
+    def _new_basket_wait(self):
+        """Seconds still to wait before a NEW basket may open (0 = clear now)."""
+        delay = getattr(config, "NEW_BASKET_DELAY_SEC", 0) or 0
+        if delay <= 0 or self._basket_closed_at is None:
+            return 0.0
+        remaining = delay - (time.time() - self._basket_closed_at)
+        return remaining if remaining > 0 else 0.0
+
+    def _run_command(self, cmd, symbol, positions, pnl):
+        """Execute one manual command. Manual actions IGNORE the price range."""
+        kind, direction = cmd
+        if kind == "close":
+            if positions or self._position_ids:
+                self._record_and_close(positions, pnl, "manual-close")
+            else:
+                self.status["last_action"] = "manual close: nothing open"
+            return
+        if kind == "open" and direction in ("BUY", "SELL"):
+            tick = mt5c.get_tick(symbol)
+            mid = (tick.bid + tick.ask) / 2 if tick is not None else None
+            # A fixed base-lot market order, joining the engine's current basket
+            # so the running strategy manages it from here (it is NOT suspended).
+            if not self._open(symbol, direction,
+                              f"MANUAL {direction} order", config.LOT):
+                return
+            self._round_opened += 1
+            if self._round_core_dir is None:
+                self._round_core_dir = direction
+            elif direction != self._round_core_dir:
+                self._round_hedged = True   # opposite the core = a hedge leg
+            if mid is not None:
+                self._last_action_price = mid
 
     # -- main loop ----------------------------------------------------------
     def run(self):
@@ -162,6 +241,15 @@ class TradingEngine:
             self.status["running"] = False
             mt5c.shutdown()
             self.log("Disconnected from MT5. Engine stopped.")
+            # KILL switch / stop -> snapshot the trade history to data/backups/
+            # so it is preserved for later analysis even if trades.json is reset.
+            try:
+                path = store.backup_trades("kill")
+                if path:
+                    self.log(f"Trade history backed up to backups/"
+                             f"{os.path.basename(path)}")
+            except Exception as e:
+                self.log(f"Backup on stop failed (non-fatal): {e!r}")
 
     def _ensure_connected(self, symbol):
         """Return True when connected; auto-reconnect if the link dropped.
@@ -223,11 +311,22 @@ class TradingEngine:
             self._record_and_close([], 0.0, "external-close")
             return
 
+        # Manual command (buy/sell/close from the dashboard) acts THIS tick and
+        # takes priority; the strategy resumes next tick with fresh state.
+        cmd = self._next_command()
+        if cmd is not None:
+            self._run_command(cmd, symbol, positions, pnl)
+            return
+
+        trend_override = self._read_trend_override()
+        price_range = self._read_price_range()
+
         # Build the context (with banked profit + spacing anchor) and decide.
         ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
                       realized=self._round_realized,
                       last_action_price=self._last_action_price,
-                      prev_mid=self._prev_mid)
+                      prev_mid=self._prev_mid,
+                      trend_override=trend_override)
         self._prev_mid = mid      # remember for next loop's direction check
         try:
             signal = self.strategy.signal(ctx)  # display failure must not skip exits
@@ -245,6 +344,8 @@ class TradingEngine:
             "basket_direction": basket_dir,
             "basket_hedged": self._round_hedged,
             "trend": signal if signal else "FLAT",
+            "trend_override": trend_override,
+            "price_range": list(price_range) if price_range else None,
         })
         if acc is not None:
             self.status.update({"balance": acc.balance, "equity": acc.equity})
@@ -258,6 +359,21 @@ class TradingEngine:
         if decision.kind == Decision.CLOSE:
             self._record_and_close(positions, pnl, decision.reason)
         elif decision.kind == Decision.OPEN:
+            # New-basket cool-off: wait NEW_BASKET_DELAY_SEC after a basket closes
+            # before opening the next one. Manual buy/sell orders bypass this
+            # (they run via _run_command, not this OPEN path).
+            wait = self._new_basket_wait()
+            if wait > 0:
+                self.status["last_action"] = f"new-basket cool-off {wait:.1f}s"
+                return
+            # Manual price-range filter: only OPEN a new basket inside the band.
+            # (Existing baskets keep being managed; grid adds are not gated.)
+            if price_range is not None and not (
+                    price_range[0] <= mid <= price_range[1]):
+                self.status["last_action"] = (
+                    f"outside price range "
+                    f"{price_range[0]:.2f}-{price_range[1]:.2f}")
+                return
             if not self._open(symbol, decision.direction, "open first trade", decision.lot):
                 return
             self._round_opened += 1
@@ -475,6 +591,9 @@ class TradingEngine:
             "outcome": "win" if total >= 0 else "loss",
             "reason": self._closing_reason,
             "hedged": self._round_hedged,
+            # Extra context for later analysis (equity curve / per-account).
+            "account": self.status.get("account"),
+            "equity_after": self.status.get("equity"),
         }
         # Retain the pending round if writing fails; do not open a new one.
         store.append_trade(record)
@@ -488,6 +607,7 @@ class TradingEngine:
         self._position_ids.clear()
         self._deal_totals.clear()
         self._closing_reason = None
+        self._basket_closed_at = time.time()   # start the new-basket cool-off
         self.status["stats"] = store.compute_stats(store.load_trades())
 
     def _sleep(self):

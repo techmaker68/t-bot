@@ -31,6 +31,9 @@ class GridTrendConfirmed(GridTrend):
 
     def signal(self, ctx):
         """Price vs MA, but only if the MA slope agrees. Else None (skip)."""
+        override = getattr(ctx, "trend_override", None)
+        if override in ("BUY", "SELL"):
+            return override      # manual trend from the dashboard wins
         c = ctx.config
         period = self._p("trend_ma_period", "TREND_MA_PERIOD")
         ma_now = ctx.ma(period, 0)
