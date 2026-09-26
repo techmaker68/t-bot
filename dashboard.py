@@ -148,6 +148,22 @@ PAGE = """
          border:1px solid var(--line); background:#21262d; color:var(--txt);
          font-family:inherit; }
   #manual.disabled{ opacity:.45; pointer-events:none; }
+  .cfggrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+            gap:12px; }
+  .cfggrid label{ display:flex; flex-direction:column; gap:4px; font-size:11px;
+            text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .cfggrid input, .cfggrid select{ padding:7px 9px; font-size:13px; border-radius:7px;
+            border:1px solid var(--line); background:#21262d; color:var(--txt);
+            font-family:inherit; text-transform:none; letter-spacing:normal; }
+  .cfggrid .rq{ color:var(--amber); font-size:9px; }
+  .cfgdesc{ color:var(--muted); font-size:10.5px; text-transform:none;
+            letter-spacing:normal; line-height:1.35; font-weight:400; }
+  #cfgStratDesc{ border:1px solid var(--line); background:#0d1117; border-radius:8px;
+            padding:10px 12px; margin-bottom:14px; font-size:12.5px; line-height:1.5;
+            color:var(--txt); }
+  #cfgStratDesc b{ color:var(--blue); }
+  #cfgpanel{ display:none; }
+  #cfgpanel.open{ display:block; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -155,6 +171,7 @@ PAGE = """
   <span id="mode" class="pill"></span>
   <span id="acct" class="pill"></span>
   <span id="strat" class="pill" style="border-color:var(--blue);color:var(--blue)" title=""></span>
+  <span id="cfgtoggle" class="pill" style="cursor:pointer;margin-left:auto" onclick="toggleConfig()">⚙ Config</span>
 </header>
 
 <div class="note" id="warn"></div>
@@ -220,6 +237,49 @@ PAGE = """
       <button class="fbtn" id="msell" style="border-color:var(--red);color:var(--red)" onclick="manualOrder('sell')">▼ SELL</button>
       <button class="fbtn" id="mclose" style="border-color:var(--amber);color:var(--amber)" onclick="closeBasket()">✕ CLOSE BASKET</button>
       <span class="m" style="margin-left:6px">manual orders ignore the price range</span>
+    </div>
+  </div>
+</div>
+
+<div class="full">
+  <div class="panel" id="cfgpanel">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+      <h2 style="margin:0">Configuration</h2>
+      <span class="m" style="font-size:11px">edit here instead of config.py — saved on the server, survives restarts</span>
+    </div>
+    <div id="cfgStratDesc">Select a strategy to see what it does.</div>
+    <div class="cfggrid">
+      <label>Strategy <span class="rq">restart</span><select id="cfg_STRATEGY" onchange="showStratDesc()"></select>
+        <small class="cfgdesc">The trading logic that decides entries and exits. Its full description is shown in the box above.</small></label>
+      <label>Symbol <span class="rq">restart</span><input id="cfg_SYMBOL" type="text">
+        <small class="cfgdesc">Instrument to trade, e.g. XAUUSD (gold), BTCUSD, EURUSD. Change only while flat — a restart re-resolves it.</small></label>
+      <label>Timeframe <span class="rq">restart</span><select id="cfg_TIMEFRAME"><option>M1</option><option>M5</option><option>M15</option></select>
+        <small class="cfgdesc">Candle size used for the trend filter. The trend MA is this many candles long (e.g. M5 × 12 = 1h).</small></label>
+      <label>Lot size <input id="cfg_LOT" type="number" step="0.01" min="0.01">
+        <small class="cfgdesc">Size of each individual order, in lots. 0.01 = the smallest (micro) size ≈ $1 per $1 gold move.</small></label>
+      <label>Grid step ($) <input id="cfg_GRID_STEP" type="number" step="0.1" min="0">
+        <small class="cfgdesc">Grid strategies only: how far price must move against the basket ($) before adding another trade.</small></label>
+      <label>Profit target ($) <input id="cfg_PROFIT_TARGET" type="number" step="0.1" min="0">
+        <small class="cfgdesc">Grid strategies only: combined profit of the whole basket ($) at which it closes for a win.</small></label>
+      <label>Basket stop ($) <input id="cfg_BASKET_STOP" type="number" step="0.5" max="0">
+        <small class="cfgdesc">Grid strategies only: combined loss ($, must be NEGATIVE) at which the basket is cut. e.g. -10.</small></label>
+      <label>Max trades <input id="cfg_MAX_TRADES" type="number" step="1" min="1">
+        <small class="cfgdesc">Maximum trades open at once in a basket (the grid depth cap).</small></label>
+      <label>Trend MA period <input id="cfg_TREND_MA_PERIOD" type="number" step="1" min="2">
+        <small class="cfgdesc">Moving-average length (in candles) used to judge trend direction. Bigger = slower & smoother, fewer flips.</small></label>
+      <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
+        <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
+      <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
+        <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center">
+      <button class="fbtn" style="border-color:var(--green);color:var(--green)" onclick="saveConfig()">💾 Save settings</button>
+      <button class="fbtn" id="cfgRestart" style="display:none;border-color:var(--amber);color:var(--amber)" onclick="restartEngine()">↻ Restart engine to apply</button>
+      <span id="cfgmsg" class="m"></span>
+    </div>
+    <div class="m" style="font-size:11px;margin-top:10px;line-height:1.5">
+      Lot / grid / target / stop / delay / order-mode apply on the next loop. Strategy, symbol and timeframe need a restart to take effect.
+      Note: some strategies (Trend Ride, hedges, pip-scalp) use their OWN built-in targets/stops and ignore the grid/target/stop values here.
     </div>
   </div>
 </div>
@@ -334,6 +394,60 @@ function updateManual(st){
     document.getElementById('rlow').value = pr[0];
     document.getElementById('rhigh').value = pr[1];
   }
+}
+const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','GRID_STEP','PROFIT_TARGET',
+  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','NEW_BASKET_DELAY_SEC','DRY_RUN'];
+function toggleConfig(){
+  const p=document.getElementById('cfgpanel');
+  p.classList.toggle('open');
+  if(p.classList.contains('open')){ loadConfig(); p.scrollIntoView({behavior:'smooth'}); }
+}
+let STRAT_INFO={};   // key -> {name, description}
+function esc(x){ return (x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function showStratDesc(){
+  const sel=document.getElementById('cfg_STRATEGY');
+  const info=STRAT_INFO[sel.value];
+  document.getElementById('cfgStratDesc').innerHTML =
+    info ? '<b>'+esc(info.name)+'</b> — '+esc(info.description) : 'Select a strategy to see what it does.';
+}
+async function loadConfig(){
+  let d; try{ d=await (await fetch('/api/config')).json(); }catch(e){ return; }
+  STRAT_INFO={};
+  (d.strategies||[]).forEach(s=>{ STRAT_INFO[s.key]={name:s.name,description:s.description}; });
+  const sel=document.getElementById('cfg_STRATEGY');
+  sel.innerHTML=(d.strategies||[]).map(s=>'<option value="'+s.key+'">'+esc(s.name)+'</option>').join('');
+  const s=d.settings||{};
+  for(const k of CFG_KEYS){
+    const el=document.getElementById('cfg_'+k); if(!el||!s[k]) continue;
+    el.value = (k==='DRY_RUN') ? (s[k].value?'true':'false') : s[k].value;
+  }
+  showStratDesc();   // reflect the current strategy
+}
+async function saveConfig(){
+  const body={};
+  for(const k of CFG_KEYS){
+    const el=document.getElementById('cfg_'+k); if(!el) continue;
+    body[k] = (k==='DRY_RUN') ? (el.value==='true') : el.value;
+  }
+  const msg=document.getElementById('cfgmsg'); msg.style.color='var(--muted)'; msg.textContent='saving…';
+  let j; try{ j=await (await fetch('/api/config',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(); }
+  catch(e){ msg.textContent='save failed'; return; }
+  if(!j.ok){ msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'invalid'); return; }
+  msg.style.color='var(--green)';
+  document.getElementById('cfgRestart').style.display = j.restart_needed?'inline-block':'none';
+  msg.textContent = j.restart_needed ? '✓ saved — restart to apply strategy/symbol/timeframe' : '✓ saved (applied live)';
+  refresh();
+}
+async function restartEngine(){
+  if(!confirm('Restart the engine? This closes any open basket, then starts fresh with the new settings.')) return;
+  const msg=document.getElementById('cfgmsg'); msg.style.color='var(--muted)'; msg.textContent='restarting…';
+  let j; try{ j=await (await fetch('/api/restart',{method:'POST'})).json(); }
+  catch(e){ msg.textContent='restart failed'; return; }
+  if(j.ok){ msg.style.color='var(--green)'; msg.textContent='✓ engine restarted';
+    document.getElementById('cfgRestart').style.display='none'; }
+  else { msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'failed'); }
+  refresh();
 }
 function color(line){
   if(/TARGET HIT|Closed/.test(line)) return 'g';
@@ -744,6 +858,60 @@ def api_close():
             return jsonify({"ok": False, "msg": "engine not running"})
         eng.queue_command("close")
         _log_sink("[UI] Manual close-basket queued.")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/config", methods=["GET"])
+def api_config_get():
+    """Current editable settings + the strategy list for the Config tab."""
+    return jsonify({
+        "settings": config.editable_settings(),
+        "strategies": strategies.list_strategies(),
+        "running": _is_running(),
+    })
+
+
+@app.route("/api/config", methods=["POST"])
+def api_config_set():
+    """Validate + apply + persist settings from the Config tab.
+
+    Live values (lot, targets, grid, stop, ...) take effect on the next loop.
+    STRATEGY / SYMBOL / TIMEFRAME only take effect after an engine restart.
+    """
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    try:
+        clean = config.apply_settings(data, persist=True)
+    except ValueError as e:
+        return jsonify({"ok": False, "msg": str(e)})
+    restart_keys = [k for k in clean if config._EDITABLE[k][2]]
+    _log_sink(f"[UI] Config saved: {clean}")
+    return jsonify({
+        "ok": True,
+        "applied": clean,
+        # a restart is only *needed* if a restart-only key changed while running
+        "restart_needed": bool(restart_keys) and _is_running(),
+        "restart_keys": restart_keys,
+    })
+
+
+@app.route("/api/restart", methods=["POST"])
+def api_restart():
+    """Stop the engine (closing/recording any basket) and start a fresh one, so
+    a new STRATEGY / SYMBOL / TIMEFRAME takes effect."""
+    global _engine, _thread
+    with _lock:
+        if _engine is not None and _is_running():
+            _log_sink("[UI] Restarting engine to apply settings...")
+            _engine.stop_event.set()
+        t = _thread
+    if t is not None:
+        t.join(timeout=30)          # wait for the old loop to close out cleanly
+    with _lock:
+        if _is_running():
+            return jsonify({"ok": False, "msg": "engine did not stop in time"})
+        _engine = TradingEngine(log_fn=_log_sink)
+        _thread = threading.Thread(target=_engine.run, daemon=True)
+        _thread.start()
     return jsonify({"ok": True})
 
 

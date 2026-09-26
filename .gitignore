@@ -1,0 +1,17 @@
+# Runtime settings written by the dashboard Config tab (per-machine, never synced)
+data/settings.json
+
+# Runtime trade history + kill-switch backups (written by the bot, per-machine)
+data/trades.json
+data/backups/
+
+# Python bytecode / caches
+__pycache__/
+*.pyc
+
+# Virtual environment
+.venv/
+venv/
+
+# Kill-switch marker file
+STOP

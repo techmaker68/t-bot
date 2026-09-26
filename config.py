@@ -129,3 +129,103 @@ DASHBOARD_PORT = 5000
 # Blank = no login (fine for local/RDP use). Set a shared password to require a
 # login on EVERY page/route — do this whenever DASHBOARD_HOST is not 127.0.0.1.
 DASHBOARD_PASSWORD = "tradebot666"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# RUNTIME SETTINGS  (edited from the dashboard Config tab; persisted to
+# data/settings.json, which OVERRIDES the defaults above at startup)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The values above are the defaults. Anything saved from the dashboard is stored
+# in data/settings.json and re-applied here every time the bot starts, so you do
+# NOT have to hand-edit this file on the server any more. settings.json is
+# git-ignored, so pulling new code never overwrites your live settings.
+
+import os as _os
+import json as _json
+
+_SETTINGS_FILE = _os.path.join(
+    _os.path.dirname(_os.path.abspath(__file__)), "data", "settings.json")
+
+# key -> (caster, validator, needs_engine_restart)
+# needs_engine_restart: STRATEGY/SYMBOL only take effect on the next engine
+# (re)start; the rest are read live each loop and apply immediately.
+_EDITABLE = {
+    "STRATEGY":             (str,   lambda v: bool(v.strip()),      True),
+    "SYMBOL":               (str,   lambda v: bool(v.strip()),      True),
+    "TIMEFRAME":            (str,   lambda v: v in ("M1", "M5", "M15"), True),
+    "LOT":                  (float, lambda v: 0 < v <= 100,         False),
+    "GRID_STEP":            (float, lambda v: v >= 0,               False),
+    "PROFIT_TARGET":        (float, lambda v: v > 0,                False),
+    "BASKET_STOP":          (float, lambda v: v < 0,                False),  # must be a loss
+    "MAX_TRADES":           (int,   lambda v: 1 <= v <= 100,        False),
+    "TREND_MA_PERIOD":      (int,   lambda v: 2 <= v <= 1000,       False),
+    "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
+    "DRY_RUN":              (bool,  lambda v: True,                 False),
+}
+
+
+def editable_settings():
+    """Current values of the dashboard-editable settings, with metadata."""
+    return {k: {"value": globals()[k], "needs_restart": meta[2]}
+            for k, meta in _EDITABLE.items()}
+
+
+def _coerce(key, raw):
+    caster, valid, _ = _EDITABLE[key]
+    if caster is bool:
+        val = raw if isinstance(raw, bool) else str(raw).strip().lower() in (
+            "1", "true", "yes", "on")
+    else:
+        val = caster(raw)
+    if not valid(val):
+        raise ValueError(f"invalid value for {key!r}: {raw!r}")
+    return val
+
+
+def apply_settings(overrides, persist=True):
+    """Validate then apply overrides to this module live. Returns cleaned dict.
+
+    Raises ValueError on any bad value (nothing is applied if validation fails).
+    STRATEGY is checked against the registered strategy keys.
+    """
+    clean = {}
+    for k, v in overrides.items():
+        if k not in _EDITABLE:
+            continue
+        clean[k] = _coerce(k, v)      # raises on invalid -> whole call aborts
+    if "STRATEGY" in clean:
+        import strategies              # imported lazily to avoid a circular import
+        if clean["STRATEGY"] not in strategies._STRATEGY_CLASSES:
+            raise ValueError(f"unknown strategy: {clean['STRATEGY']!r}")
+    for k, v in clean.items():
+        globals()[k] = v
+    if persist:
+        _save_settings()
+    return clean
+
+
+def _save_settings():
+    data = {k: globals()[k] for k in _EDITABLE}
+    _os.makedirs(_os.path.dirname(_SETTINGS_FILE), exist_ok=True)
+    tmp = _SETTINGS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        _json.dump(data, f, indent=2)
+    _os.replace(tmp, _SETTINGS_FILE)
+
+
+def _load_settings():
+    try:
+        with open(_SETTINGS_FILE, encoding="utf-8") as f:
+            data = _json.load(f)
+    except (OSError, ValueError):
+        return
+    for k, v in data.items():
+        if k in _EDITABLE:
+            try:
+                globals()[k] = _coerce(k, v)
+            except ValueError:
+                pass      # ignore a bad persisted value, keep the default
+
+
+_load_settings()          # apply persisted overrides at import time

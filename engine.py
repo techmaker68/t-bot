@@ -83,19 +83,26 @@ class TradingEngine:
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
-            "config": {
-                "LOT": self._eff.get("LOT", config.LOT),
-                # These four show the ACTIVE STRATEGY's effective values
-                # (a strategy may override the config defaults, e.g. a -$5 stop).
-                "MAX_TRADES": self._eff.get("MAX_TRADES", config.MAX_TRADES),
-                "GRID_STEP": self._eff.get("GRID_STEP", config.GRID_STEP),
-                "PROFIT_TARGET": self._eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
-                "BASKET_STOP": self._eff.get("BASKET_STOP", config.BASKET_STOP),
-                "TREND_MA_PERIOD": self._eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
-                "TIMEFRAME": config.TIMEFRAME,
-                "SYMBOL": config.SYMBOL,
-                "LOOP_SECONDS": config.LOOP_SECONDS,
-            },
+            "config": self._config_snapshot(),
+        }
+
+    def _config_snapshot(self):
+        """The effective tunables shown on the UI, recomputed live so a Config-tab
+        edit is reflected immediately. Strategy overrides still win over config."""
+        eff = (self.strategy.params() if hasattr(self.strategy, "params") else {})
+        self._eff = eff
+        return {
+            "LOT": eff.get("LOT", config.LOT),
+            # These show the ACTIVE STRATEGY's effective values
+            # (a strategy may override the config defaults, e.g. a -$5 stop).
+            "MAX_TRADES": eff.get("MAX_TRADES", config.MAX_TRADES),
+            "GRID_STEP": eff.get("GRID_STEP", config.GRID_STEP),
+            "PROFIT_TARGET": eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
+            "BASKET_STOP": eff.get("BASKET_STOP", config.BASKET_STOP),
+            "TREND_MA_PERIOD": eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
+            "TIMEFRAME": config.TIMEFRAME,
+            "SYMBOL": config.SYMBOL,
+            "LOOP_SECONDS": config.LOOP_SECONDS,
         }
 
     # -- logging ------------------------------------------------------------
@@ -346,6 +353,8 @@ class TradingEngine:
             "trend": signal if signal else "FLAT",
             "trend_override": trend_override,
             "price_range": list(price_range) if price_range else None,
+            "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
+            "config": self._config_snapshot(),  # live effective tunables
         })
         if acc is not None:
             self.status.update({"balance": acc.balance, "equity": acc.equity})
