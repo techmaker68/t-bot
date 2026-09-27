@@ -85,6 +85,42 @@ def moving_average(symbol, period, shift=0):
     return sum(closes) / len(closes)
 
 
+def range_ratio(symbol, period):
+    """Latest candle's high-low range divided by the average range of the prior
+    `period` bars on config.TIMEFRAME. >1 means the current candle is unusually
+    large (a spike / news bar). Returns None if there isn't enough history.
+    """
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, period + 1)
+    if rates is None or len(rates) < period + 1:
+        return None
+    ranges = [float(r["high"]) - float(r["low"]) for r in rates]
+    latest = ranges[-1]
+    prior = ranges[:-1]
+    avg = sum(prior) / len(prior) if prior else 0.0
+    if avg <= 0:
+        return None
+    return latest / avg
+
+
+def efficiency_ratio(symbol, period):
+    """Kaufman Efficiency Ratio over the last `period` closed bars on
+    config.TIMEFRAME: |close[-1] - close[-1-period]| / sum(|bar-to-bar moves|).
+    ~1 = clean directional move (trend); ~0 = choppy back-and-forth (range).
+    Returns None if there isn't enough history.
+    """
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, period + 1)
+    if rates is None or len(rates) < period + 1:
+        return None
+    closes = [float(r["close"]) for r in rates]
+    net = abs(closes[-1] - closes[0])
+    vol = sum(abs(closes[i] - closes[i - 1]) for i in range(1, len(closes)))
+    if vol <= 0:
+        return None
+    return net / vol
+
+
 def our_positions(symbol):
     """All open positions on this symbol that WE opened (matched by magic)."""
     positions = mt5.positions_get(symbol=symbol)

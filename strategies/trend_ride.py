@@ -36,7 +36,9 @@ class TrendRide(GridTrendConfirmed):
     description = ("One position in the confirmed trend; trailing profit-lock "
                   "on winners, flips on reversal, re-enters on a new extreme.")
 
-    trend_ma_period = 12       # M5 x 12 = 1-hour trend (tunable: 6=30m, 50=4h)
+    trend_ma_period = 20       # M5 x 20 = ~100-min trend. Backtest-tuned: the
+                               # 18-24 band (1.5-2h) is a robust plateau; 28-32
+                               # goes negative. 12 (1h) was near break-even.
 
     # True  = also close when the trend becomes unclear (price/slope disagree).
     # False = hold through neutral; only close on a real flip or the trail lock.
@@ -51,8 +53,27 @@ class TrendRide(GridTrendConfirmed):
     #   gives back `trail_giveback` from its highest point. The peak keeps
     #   trailing up while the trend runs, so a strong move is NOT capped.
     #   Set trail_start = None to disable the lock (reversal-only exit).
-    trail_start = 1.5
+    trail_start = 3.0          # Backtest-tuned up from 1.5: capping wins at
+                               # +$1.5 threw away the fat tail trend-following
+                               # lives on. +$3 lets a real move run before locking.
     trail_giveback = 0.5
+
+    # Volatility / spike entry filter: skip opening a new trade when the latest
+    # candle's range is more than `max_entry_range_ratio` times the average range
+    # of the prior `range_period` candles (a news/spike bar). This avoids entering
+    # into violent moves that reverse in one bar. None = filter off.
+    range_period = 20
+    max_entry_range_ratio = 2.5
+
+    # Efficiency-Ratio trend-quality filter: only OPEN when the market is
+    # genuinely directional. ER over `er_period` closes = |net move| / sum of
+    # bar-to-bar moves (~1 = clean trend, ~0 = chop). Skip entries when
+    # ER < `min_er`. Backtest-tuned: a light gate (ER20 >= 0.20) skips the
+    # choppiest ~24% of setups and lifts profit factor 1.19 -> 1.25 with fewer,
+    # higher-quality trades, positive in every walk-forward quarter. Set
+    # min_er = 0 (or None) to disable.
+    er_period = 20
+    min_er = 0.20
 
     def __init__(self, config):
         super().__init__(config)
@@ -106,6 +127,23 @@ class TrendRide(GridTrendConfirmed):
                     return Decision.hold(
                         f"{want} paused; waiting for a new extreme past "
                         f"{gate['level']:.2f}")
+
+            # Volatility / spike filter: don't enter on an abnormally large candle
+            # (news bar) — those are the trades that reverse in one bar. Keep the
+            # re-entry gate intact so we can still enter once things settle.
+            if self.max_entry_range_ratio is not None:
+                rr = ctx.range_ratio(self.range_period)
+                if rr is not None and rr > self.max_entry_range_ratio:
+                    return Decision.hold(
+                        f"spike candle {rr:.1f}x avg range — skip entry")
+
+            # Trend-quality (Efficiency Ratio) filter: only enter when the market
+            # is genuinely directional; skip chop. Keep the re-entry gate intact.
+            if self.min_er:
+                er = ctx.er(self.er_period)
+                if er is not None and er < self.min_er:
+                    return Decision.hold(
+                        f"chop: ER {er:.2f} < {self.min_er:.2f} — skip entry")
 
             # A flip to the opposite side, or a confirmed resume -> open.
             self._reenter_gate = None

@@ -1,0 +1,302 @@
+"""
+backtest.py — replay a strategy over historical bars pulled from MT5.
+
+Because strategies are decoupled from execution (they take a Context and return
+a Decision), the SAME strategy logic can be driven by historical data instead of
+live ticks. A simulated broker fills orders at the bar price +/- spread and
+charges commission, and per-round accounting mirrors the live engine so the
+recorded trades line up with the dashboard's format.
+
+BE HONEST ABOUT THE LIMITS (shown in the UI too):
+  * Bar-close granularity: decisions are evaluated once per bar (e.g. per M1),
+    not on every tick, so an intra-bar target/stop touch can be missed. Results
+    are APPROXIMATE and tend to be OPTIMISTIC vs live (perfect fills, fixed
+    spread, no slippage/requotes).
+  * pullback_scalp is NOT supported — it calls MT5 directly, bypassing Context.
+  * Indicators only use bars up to the current one (no look-ahead bias).
+"""
+
+import datetime
+
+import config
+from strategies import get_strategy, Context, Decision
+
+
+class _SimMT5:
+    """Stand-in for mt5_client: computes indicators from historical bars only."""
+
+    def __init__(self, bars):
+        self._bars = bars
+        self._closes = [b["close"] for b in bars]
+        self.i = 0                     # index of the current bar
+
+    def moving_average(self, symbol, period, shift=0):
+        end = self.i - shift + 1       # inclusive of the current bar i
+        start = end - period
+        if start < 0 or end <= 0:
+            return None
+        window = self._closes[start:end]
+        if len(window) < period:
+            return None
+        return sum(window) / len(window)
+
+    def range_ratio(self, symbol, period):
+        # latest bar (i) range vs the average range of the prior `period` bars
+        if self.i < period:
+            return None
+        window = self._bars[self.i - period:self.i + 1]   # period+1 bars ending at i
+        ranges = [b["high"] - b["low"] for b in window]
+        latest = ranges[-1]
+        prior = ranges[:-1]
+        avg = sum(prior) / len(prior) if prior else 0.0
+        if avg <= 0:
+            return None
+        return latest / avg
+
+    def efficiency_ratio(self, symbol, period):
+        # Kaufman ER over the last `period` closes ending at bar i (no look-ahead).
+        if self.i < period:
+            return None
+        window = self._closes[self.i - period:self.i + 1]   # period+1 closes
+        net = abs(window[-1] - window[0])
+        vol = sum(abs(window[k] - window[k - 1]) for k in range(1, len(window)))
+        if vol <= 0:
+            return None
+        return net / vol
+
+
+class _Tick:
+    __slots__ = ("bid", "ask", "time")
+
+    def __init__(self, bid, ask, t):
+        self.bid = bid
+        self.ask = ask
+        self.time = t
+
+
+class _Pos:
+    __slots__ = ("ticket", "identifier", "type", "price_open", "volume",
+                 "profit", "swap")
+
+
+class _Broker:
+    """Fills at bar price +/- half-spread; commission is $ per 0.01 lot round-trip."""
+
+    def __init__(self, contract, spread, commission):
+        self.contract = contract
+        self.spread = spread
+        self.commission = commission
+        self.positions = []
+        self._next = 1
+        self.bid = self.ask = 0.0
+
+    def mark(self, close):
+        self.bid = close - self.spread / 2.0
+        self.ask = close + self.spread / 2.0
+        for p in self.positions:
+            if p.type == 0:                       # BUY
+                p.profit = (self.bid - p.price_open) * p.volume * self.contract
+            else:                                 # SELL
+                p.profit = (p.price_open - self.ask) * p.volume * self.contract
+            p.swap = 0.0
+
+    def open(self, direction, volume):
+        p = _Pos()
+        p.ticket = p.identifier = self._next
+        self._next += 1
+        p.type = 0 if direction == "BUY" else 1
+        p.price_open = self.ask if direction == "BUY" else self.bid
+        p.volume = volume
+        p.profit = 0.0
+        p.swap = 0.0
+        self.positions.append(p)
+        return p
+
+    def close(self, p):
+        cash = p.profit - self.commission * (p.volume / 0.01)
+        self.positions.remove(p)
+        return cash
+
+    def close_all(self):
+        return sum(self.close(p) for p in list(self.positions))
+
+
+def simulate(strategy, bars, contract, spread, commission, symbol, warmup):
+    """Replay `bars` through `strategy`. Returns a list of closed-round records."""
+    sim = _SimMT5(bars)
+    broker = _Broker(contract, spread, commission)
+    strategy.log = lambda _m: None      # strategies never log during a backtest
+
+    trades = []
+    prev_mid = None
+    r_realized = 0.0
+    r_opened = 0
+    r_core = None
+    r_hedged = False
+    r_start = None
+    last_action = None
+
+    def _record(total, closed_t, reason):
+        opened_t = r_start if r_start is not None else closed_t
+        trades.append(dict(
+            strategy=strategy.key, symbol=symbol,
+            side=r_core or "UNKNOWN", orders=r_opened,
+            opened=datetime.datetime.utcfromtimestamp(opened_t).strftime("%Y-%m-%d %H:%M:%S"),
+            closed=datetime.datetime.utcfromtimestamp(closed_t).strftime("%Y-%m-%d %H:%M:%S"),
+            duration_sec=int(closed_t - opened_t),
+            pnl=round(total, 2), outcome="win" if total >= 0 else "loss",
+            reason=reason, hedged=r_hedged))
+
+    for i in range(warmup, len(bars)):
+        sim.i = i
+        b = bars[i]
+        broker.mark(b["close"])
+        mid = b["close"]
+        positions = broker.positions
+        pnl = sum(p.profit for p in positions)
+        basket_dir = ("BUY" if positions and positions[0].type == 0
+                      else ("SELL" if positions else None))
+        ctx = Context(symbol, _Tick(broker.bid, broker.ask, b["time"]), positions,
+                      pnl, basket_dir, sim, config, realized=r_realized,
+                      last_action_price=last_action, prev_mid=prev_mid)
+        prev_mid = mid
+
+        d = strategy.evaluate(ctx)
+        k = d.kind
+
+        if k == Decision.OPEN and not positions:
+            broker.open(d.direction, d.lot or config.LOT)
+            r_opened, r_core, r_hedged = 1, d.direction, False
+            r_start, r_realized, last_action = b["time"], 0.0, mid
+        elif k == Decision.ADD and positions:
+            broker.open(d.direction, d.lot or config.LOT)
+            r_opened += 1
+            if r_core and d.direction != r_core:
+                r_hedged = True
+            last_action = mid
+        elif k == Decision.CLOSE_ONE:
+            p = next((x for x in positions if x.ticket == d.ticket), None)
+            if p is not None:
+                r_realized += broker.close(p)
+                last_action = mid
+        elif k == Decision.CLOSE and (positions or r_opened):
+            total = r_realized + broker.close_all()
+            _record(total, b["time"], d.reason)
+            r_realized = r_opened = 0
+            r_core = r_start = last_action = None
+            r_hedged = False
+
+    if broker.positions:                # close whatever is open at the end of data
+        total = r_realized + broker.close_all()
+        _record(total, bars[-1]["time"], "end-of-data")
+    return trades
+
+
+def fetch_bars(symbol, timeframe, count):
+    """Pull the most recent `count` bars for `symbol` from MT5 (weekend-safe)."""
+    import MetaTrader5 as mt5
+    tfmap = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15}
+    if timeframe not in tfmap:
+        raise ValueError(f"unsupported timeframe: {timeframe}")
+    if not mt5.initialize():
+        raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()} "
+                           "(is the terminal open and logged in?)")
+    name = symbol
+    if mt5.symbol_info(symbol) is None:               # Exness suffix, e.g. XAUUSDm
+        cands = [s.name for s in (mt5.symbols_get() or [])
+                 if s.name.upper().startswith(symbol.upper())]
+        if not cands:
+            raise RuntimeError(f"no symbol matching {symbol!r} on this account")
+        name = min(cands, key=len)
+    mt5.symbol_select(name, True)
+    info = mt5.symbol_info(name)
+    contract = float(info.trade_contract_size) if info else 100.0
+    def_spread = (info.spread * info.point) if info else 0.0
+    rates = mt5.copy_rates_from_pos(name, tfmap[timeframe], 0, int(count))
+    if rates is None or len(rates) == 0:
+        raise RuntimeError(f"no history returned for {name}: {mt5.last_error()}")
+    bars = [dict(time=int(r["time"]), open=float(r["open"]), high=float(r["high"]),
+                 low=float(r["low"]), close=float(r["close"])) for r in rates]
+    return bars, contract, name, def_spread
+
+
+# Strategy knobs the Backtest tab may override per-run WITHOUT touching live
+# config: name -> caster. A "nullable" caster maps blank/"none"/"off" to None so
+# a filter/stop can be turned off for the run. These are applied to the strategy
+# INSTANCE only (the backtest's own copy), never persisted.
+def _cast_num(x):
+    return float(x)
+
+def _cast_int(x):
+    return int(float(x))
+
+def _cast_nullable(x):
+    s = str(x).strip().lower()
+    return None if s in ("", "none", "off", "null") else float(x)
+
+_OVERRIDABLE = {
+    "trend_ma_period": _cast_int,
+    "max_trades": _cast_int,
+    "range_period": _cast_int,
+    "trail_start": _cast_nullable,        # trend_ride trailing arm (None = off)
+    "trail_giveback": _cast_num,
+    "trail_arm": _cast_num,               # v13 grid trailing arm
+    "max_entry_range_ratio": _cast_nullable,  # spike filter (None = off)
+    "min_er": _cast_nullable,             # Trend Ride ER trend-quality gate (0/off = disabled)
+    "er_period": _cast_int,               # ER lookback in bars
+    "grid_step": _cast_num,
+    "basket_stop": _cast_num,
+    "hard_stop": _cast_nullable,
+}
+
+
+def _apply_overrides(strat, overrides):
+    """Set whitelisted numeric attrs on the strategy instance. Only keys the
+    strategy actually defines are applied; unknown/blank keys are ignored.
+    Returns the dict of what was actually applied (for echoing back to the UI)."""
+    applied = {}
+    for key, raw in (overrides or {}).items():
+        if key not in _OVERRIDABLE or raw in (None, ""):
+            continue
+        if not hasattr(strat, key):
+            continue
+        try:
+            val = _OVERRIDABLE[key](raw)
+        except (TypeError, ValueError):
+            continue
+        setattr(strat, key, val)
+        applied[key] = val
+    return applied
+
+
+def run_backtest(strategy_key, symbol, timeframe, count, spread=None,
+                 commission=0.0, overrides=None):
+    """Fetch history, replay the strategy, and return stats + trades.
+
+    `overrides` (optional) tunes strategy knobs for THIS run only (see
+    _OVERRIDABLE) so the Backtest tab can sweep e.g. trend_ma_period / trail_start
+    without changing the live config or the shipped strategy defaults.
+    """
+    import store
+    if strategy_key == "pullback_scalp":
+        raise ValueError("pullback_scalp cannot be backtested (it calls MT5 directly)")
+    strat = get_strategy(strategy_key, config)
+    applied = _apply_overrides(strat, overrides)
+    bars, contract, name, def_spread = fetch_bars(symbol, timeframe, count)
+    sp = def_spread if spread in (None, "") else float(spread)
+    period = int(getattr(strat, "trend_ma_period", None) or config.TREND_MA_PERIOD)
+    need = max(period + int(getattr(config, "TREND_SLOPE_LOOKBACK", 3)) + 2,
+               int(getattr(strat, "range_period", 0)) + 1)
+    warmup = min(len(bars) - 1, need)
+    trades = simulate(strat, bars, contract, sp, float(commission or 0.0), name, warmup)
+    return {
+        "strategy": strategy_key, "symbol": name, "timeframe": timeframe,
+        "bars": len(bars),
+        "from": datetime.datetime.utcfromtimestamp(bars[0]["time"]).strftime("%Y-%m-%d %H:%M"),
+        "to": datetime.datetime.utcfromtimestamp(bars[-1]["time"]).strftime("%Y-%m-%d %H:%M"),
+        "spread": round(sp, 5), "commission": float(commission or 0.0),
+        "contract": contract,
+        "overrides": applied,
+        "stats": store.compute_stats(trades),
+        "trades": trades,
+    }

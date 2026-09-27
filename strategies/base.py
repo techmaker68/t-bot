@@ -85,6 +85,20 @@ class Context:
         """Moving average of closes on config.TIMEFRAME (shift for slope)."""
         return self._mt5c.moving_average(self.symbol, period, shift)
 
+    def range_ratio(self, period):
+        """Latest candle's high-low range / average range over the prior `period`
+        bars. >1 = the latest candle is bigger than usual (a spike). None if the
+        data source can't provide it or there isn't enough history."""
+        fn = getattr(self._mt5c, "range_ratio", None)
+        return fn(self.symbol, period) if fn else None
+
+    def er(self, period):
+        """Kaufman Efficiency Ratio over `period` closes: |net move| / sum of
+        bar-to-bar moves. ~1 = clean directional trend, ~0 = choppy/range. None
+        if the data source can't provide it or there isn't enough history."""
+        fn = getattr(self._mt5c, "efficiency_ratio", None)
+        return fn(self.symbol, period) if fn else None
+
     def worst_entry(self, direction):
         """The entry to grid from: lowest for BUY, highest for SELL."""
         prices = [p.price_open for p in self.positions]

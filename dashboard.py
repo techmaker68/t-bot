@@ -164,6 +164,15 @@ PAGE = """
   #cfgStratDesc b{ color:var(--blue); }
   #cfgpanel{ display:none; }
   #cfgpanel.open{ display:block; }
+  #btpanel{ display:none; }
+  #btpanel.open{ display:block; }
+  .btstat{ display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr));
+           gap:10px; margin-top:12px; }
+  .btstat .cell{ background:#0d1117; border:1px solid var(--line); border-radius:8px;
+           padding:10px 12px; }
+  .btstat .cell b{ font-size:18px; display:block; }
+  .btstat .cell small{ color:var(--muted); font-size:10px; text-transform:uppercase;
+           letter-spacing:.05em; }
 </style></head><body>
 <header>
   <h1>XAU/USD Basket Scalper</h1>
@@ -172,6 +181,7 @@ PAGE = """
   <span id="acct" class="pill"></span>
   <span id="strat" class="pill" style="border-color:var(--blue);color:var(--blue)" title=""></span>
   <span id="cfgtoggle" class="pill" style="cursor:pointer;margin-left:auto" onclick="toggleConfig()">⚙ Config</span>
+  <span id="bttoggle" class="pill" style="cursor:pointer" onclick="toggleBacktest()">📊 Backtest</span>
 </header>
 
 <div class="note" id="warn"></div>
@@ -280,6 +290,63 @@ PAGE = """
     <div class="m" style="font-size:11px;margin-top:10px;line-height:1.5">
       Lot / grid / target / stop / delay / order-mode apply on the next loop. Strategy, symbol and timeframe need a restart to take effect.
       Note: some strategies (Trend Ride, hedges, pip-scalp) use their OWN built-in targets/stops and ignore the grid/target/stop values here.
+    </div>
+  </div>
+</div>
+
+<div class="full">
+  <div class="panel" id="btpanel">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+      <h2 style="margin:0">Backtest</h2>
+      <span class="m" style="font-size:11px">replays a strategy over MT5 history — works on weekends</span>
+    </div>
+    <div class="cfggrid">
+      <label>Strategy<select id="bt_strategy"></select>
+        <small class="cfgdesc">Which strategy to replay. (pullback_scalp isn't supported.)</small></label>
+      <label>Symbol<input id="bt_symbol" type="text" value="XAUUSD">
+        <small class="cfgdesc">Instrument to pull history for, e.g. XAUUSD.</small></label>
+      <label>Timeframe<select id="bt_timeframe"><option>M1</option><option>M5</option><option>M15</option></select>
+        <small class="cfgdesc">Candle size. M1 = finer/slower, M5 = faster/coarser.</small></label>
+      <label>Bars<input id="bt_bars" type="number" value="5000" step="500" min="200">
+        <small class="cfgdesc">How many recent candles to test. M1×1440 ≈ 1 day; 10000 ≈ 1 week.</small></label>
+      <label>Spread (price)<input id="bt_spread" type="number" step="0.01" placeholder="auto (live)">
+        <small class="cfgdesc">Cost per trade. Blank = use the symbol's current live spread.</small></label>
+      <label>Commission ($/0.01 lot)<input id="bt_commission" type="number" step="0.01" value="0">
+        <small class="cfgdesc">Round-trip commission per 0.01 lot. 0 for spread-only accounts.</small></label>
+    </div>
+    <div style="margin:16px 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <b style="font-size:13px">Strategy overrides</b>
+      <span class="m" style="font-size:11px">— tune knobs for THIS run only; blank = the strategy's own default. Ignored if the strategy doesn't have that knob. Never touches live config.</span>
+    </div>
+    <div class="cfggrid">
+      <label>Trend MA period (candles)<input id="ov_trend_ma_period" type="number" step="1" min="2" placeholder="default">
+        <small class="cfgdesc">Trend length in candles. On M5: 20 ≈ 100min (tuned), 12 = 1h, 6 = 30m.</small></label>
+      <label>Trail arm ($)<input id="ov_trail_start" type="number" step="0.5" placeholder="default">
+        <small class="cfgdesc">Trend Ride / v13: profit level that arms the trailing lock. "off" = no trail.</small></label>
+      <label>Trail give-back ($)<input id="ov_trail_giveback" type="number" step="0.1" placeholder="default">
+        <small class="cfgdesc">Close once profit falls this much from its peak after arming.</small></label>
+      <label>Spike filter (× avg range)<input id="ov_max_entry_range_ratio" type="number" step="0.1" placeholder="default">
+        <small class="cfgdesc">Trend Ride: skip entry when the candle is this × the average range. "off" = no filter.</small></label>
+      <label>Min ER (trend quality)<input id="ov_min_er" type="number" step="0.05" placeholder="default">
+        <small class="cfgdesc">Trend Ride: only enter when Efficiency Ratio ≥ this (0..1). Higher = only cleaner trends. "off"/0 = no filter. Tuned 0.20.</small></label>
+      <label>ER period (bars)<input id="ov_er_period" type="number" step="1" min="2" placeholder="default">
+        <small class="cfgdesc">Trend Ride: lookback for the Efficiency Ratio. Tuned 20.</small></label>
+      <label>Grid step ($)<input id="ov_grid_step" type="number" step="0.5" placeholder="default">
+        <small class="cfgdesc">Grid strategies: price move that adds the next trade.</small></label>
+      <label>Max trades<input id="ov_max_trades" type="number" step="1" min="1" placeholder="default">
+        <small class="cfgdesc">Grid strategies: cap on trades per basket.</small></label>
+      <label>Basket stop ($, negative)<input id="ov_basket_stop" type="number" step="1" placeholder="default">
+        <small class="cfgdesc">Grid / v13: basket loss that force-closes. Must be negative.</small></label>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center">
+      <button class="fbtn" style="border-color:var(--blue);color:var(--blue)" onclick="runBacktest()">▶ Run backtest</button>
+      <span id="btmsg" class="m"></span>
+    </div>
+    <div id="btmeta" class="m" style="font-size:11px;margin-top:10px"></div>
+    <div class="btstat" id="btstats" style="display:none"></div>
+    <div id="btexits" class="m" style="font-size:11px;margin-top:8px"></div>
+    <div class="m" style="font-size:11px;margin-top:10px;line-height:1.5">
+      ⚠ Backtests are approximate and tend to be optimistic vs live: decisions are checked once per bar (not every tick), fills are perfect, spread is fixed and there's no slippage. Treat the result as a ceiling, and prefer running it while the engine is stopped.
     </div>
   </div>
 </div>
@@ -434,9 +501,28 @@ async function saveConfig(){
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(); }
   catch(e){ msg.textContent='save failed'; return; }
   if(!j.ok){ msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'invalid'); return; }
-  msg.style.color='var(--green)';
-  document.getElementById('cfgRestart').style.display = j.restart_needed?'inline-block':'none';
-  msg.textContent = j.restart_needed ? '✓ saved — restart to apply strategy/symbol/timeframe' : '✓ saved (applied live)';
+  const btn=document.getElementById('cfgRestart');
+  const keys=(j.restart_keys||[]).join(', ');
+  if(j.restarted){
+    // Auto-restarted server-side — no manual step needed.
+    msg.style.color='var(--green)';
+    msg.textContent='✓ saved — engine auto-restarted to apply '+keys+' (open basket was closed)';
+    btn.style.display='none';
+  } else if(j.restart_error){
+    // Auto-restart was attempted but failed — offer the manual button as a fallback.
+    msg.style.color='var(--amber)';
+    msg.textContent='✓ saved, but auto-restart failed: '+j.restart_error+' — use the button.';
+    btn.style.display='inline-block';
+  } else if(keys && !j.restart_needed){
+    // A restart-only key changed but the engine is stopped: applies on next start.
+    msg.style.color='var(--green)';
+    msg.textContent='✓ saved — '+keys+' will apply when you start the engine';
+    btn.style.display='none';
+  } else {
+    msg.style.color='var(--green)';
+    msg.textContent='✓ saved (applied live)';
+    btn.style.display='none';
+  }
   refresh();
 }
 async function restartEngine(){
@@ -448,6 +534,65 @@ async function restartEngine(){
     document.getElementById('cfgRestart').style.display='none'; }
   else { msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'failed'); }
   refresh();
+}
+async function toggleBacktest(){
+  const p=document.getElementById('btpanel'); p.classList.toggle('open');
+  if(p.classList.contains('open')){
+    const sel=document.getElementById('bt_strategy');
+    if(!sel.options.length){
+      let d; try{ d=await (await fetch('/api/config')).json(); }catch(e){ return; }
+      sel.innerHTML=(d.strategies||[]).filter(s=>s.key!=='pullback_scalp')
+        .map(s=>'<option value="'+s.key+'">'+esc(s.name)+'</option>').join('');
+      // default symbol/timeframe/strategy to the LIVE config so the trend length
+      // (MA period is in candles) matches how the bot actually runs.
+      const g=d.settings||{};
+      if(g.STRATEGY) sel.value=g.STRATEGY.value;
+      if(g.SYMBOL) document.getElementById('bt_symbol').value=g.SYMBOL.value;
+      if(g.TIMEFRAME) document.getElementById('bt_timeframe').value=g.TIMEFRAME.value;
+    }
+    p.scrollIntoView({behavior:'smooth'});
+  }
+}
+function cell(label,val,cls){ return '<div class="cell"><b class="'+(cls||'')+'">'+val+'</b><small>'+label+'</small></div>'; }
+async function runBacktest(){
+  const ovKeys=['trend_ma_period','trail_start','trail_giveback',
+    'max_entry_range_ratio','min_er','er_period','grid_step','max_trades','basket_stop'];
+  const overrides={};
+  ovKeys.forEach(k=>{ const v=document.getElementById('ov_'+k).value.trim();
+    if(v!=='') overrides[k]=v; });
+  const body={ strategy:document.getElementById('bt_strategy').value,
+    symbol:document.getElementById('bt_symbol').value,
+    timeframe:document.getElementById('bt_timeframe').value,
+    bars:document.getElementById('bt_bars').value,
+    spread:document.getElementById('bt_spread').value,
+    commission:document.getElementById('bt_commission').value,
+    overrides:overrides };
+  const msg=document.getElementById('btmsg'); msg.style.color='var(--muted)'; msg.textContent='running… (pulling history + replaying)';
+  document.getElementById('btstats').style.display='none';
+  document.getElementById('btmeta').textContent=''; document.getElementById('btexits').textContent='';
+  let j; try{ j=await (await fetch('/api/backtest',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(); }
+  catch(e){ msg.style.color='var(--red)'; msg.textContent='request failed'; return; }
+  if(!j.ok){ msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'failed'); return; }
+  const r=j.result, s=r.stats;
+  msg.style.color='var(--green)'; msg.textContent='✓ done';
+  const ov=r.overrides&&Object.keys(r.overrides).length
+    ? ' · overrides: '+Object.entries(r.overrides).map(([k,v])=>k+'='+v).join(', ') : '';
+  document.getElementById('btmeta').textContent =
+    r.symbol+' · '+r.timeframe+' · '+r.bars+' bars · '+r.from+' → '+r.to+
+    ' · spread '+r.spread+' · commission $'+r.commission+ov;
+  const net=s.total_pnl||0;
+  document.getElementById('btstats').style.display='grid';
+  document.getElementById('btstats').innerHTML =
+    cell('Net P&L', (net>=0?'+$':'-$')+Math.abs(net).toFixed(2), net>=0?'win':'loss')+
+    cell('Trades', s.count||0)+
+    cell('Win rate', (s.win_rate||0)+'%')+
+    cell('Profit factor', s.profit_factor==null?'—':s.profit_factor)+
+    cell('Avg / trade', '$'+(s.avg||0).toFixed(2))+
+    cell('Best / Worst', '$'+(s.best||0).toFixed(2)+' / $'+(s.worst||0).toFixed(2));
+  const ex={}; (r.trades||[]).forEach(t=>{ ex[t.reason]=(ex[t.reason]||0)+1; });
+  document.getElementById('btexits').textContent = 'exits: '+
+    Object.entries(ex).map(([k,v])=>k+' '+v).join(' · ');
 }
 function color(line){
   if(/TARGET HIT|Closed/.test(line)) return 'g';
@@ -861,6 +1006,27 @@ def api_close():
     return jsonify({"ok": True})
 
 
+def _restart_engine():
+    """Stop the running engine (closing/recording any open basket) and start a
+    fresh one, so restart-only settings (STRATEGY/SYMBOL/TIMEFRAME) take effect.
+    Returns (ok, msg). Shared by the manual restart button and config auto-restart."""
+    global _engine, _thread
+    with _lock:
+        if _engine is not None and _is_running():
+            _log_sink("[UI] Restarting engine to apply settings...")
+            _engine.stop_event.set()
+        t = _thread
+    if t is not None:
+        t.join(timeout=30)          # wait for the old loop to close out cleanly
+    with _lock:
+        if _is_running():
+            return False, "engine did not stop in time"
+        _engine = TradingEngine(log_fn=_log_sink)
+        _thread = threading.Thread(target=_engine.run, daemon=True)
+        _thread.start()
+    return True, None
+
+
 @app.route("/api/config", methods=["GET"])
 def api_config_get():
     """Current editable settings + the strategy list for the Config tab."""
@@ -885,34 +1051,55 @@ def api_config_set():
         return jsonify({"ok": False, "msg": str(e)})
     restart_keys = [k for k in clean if config._EDITABLE[k][2]]
     _log_sink(f"[UI] Config saved: {clean}")
+    # A restart is only *needed* if a restart-only key changed while running.
+    restart_needed = bool(restart_keys) and _is_running()
+    restarted = False
+    restart_error = None
+    if restart_needed:
+        # Auto-restart so the new STRATEGY/SYMBOL/TIMEFRAME takes effect without
+        # the user having to stop/start the bot on the server manually.
+        _log_sink(f"[UI] Auto-restarting engine to apply: {', '.join(restart_keys)}")
+        restarted, restart_error = _restart_engine()
+        if restarted:
+            _log_sink("[UI] Engine auto-restarted; new settings live.")
+        else:
+            _log_sink(f"[UI] Auto-restart FAILED: {restart_error}")
     return jsonify({
         "ok": True,
         "applied": clean,
-        # a restart is only *needed* if a restart-only key changed while running
-        "restart_needed": bool(restart_keys) and _is_running(),
+        "restart_needed": restart_needed,
         "restart_keys": restart_keys,
+        "restarted": restarted,
+        "restart_error": restart_error,
     })
+
+
+@app.route("/api/backtest", methods=["POST"])
+def api_backtest():
+    """Replay a strategy over MT5 history and return stats + trades."""
+    import backtest
+    d = request.get_json(silent=True) or request.form.to_dict() or {}
+    try:
+        res = backtest.run_backtest(
+            strategy_key=d.get("strategy") or config.STRATEGY,
+            symbol=(d.get("symbol") or config.SYMBOL).strip(),
+            timeframe=d.get("timeframe") or "M1",
+            count=int(d.get("bars") or 5000),
+            spread=(d.get("spread") if d.get("spread") not in (None, "") else None),
+            commission=float(d.get("commission") or 0.0),
+            overrides=(d.get("overrides") if isinstance(d.get("overrides"), dict) else None),
+        )
+        return jsonify({"ok": True, "result": res})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": str(e)})
 
 
 @app.route("/api/restart", methods=["POST"])
 def api_restart():
-    """Stop the engine (closing/recording any basket) and start a fresh one, so
-    a new STRATEGY / SYMBOL / TIMEFRAME takes effect."""
-    global _engine, _thread
-    with _lock:
-        if _engine is not None and _is_running():
-            _log_sink("[UI] Restarting engine to apply settings...")
-            _engine.stop_event.set()
-        t = _thread
-    if t is not None:
-        t.join(timeout=30)          # wait for the old loop to close out cleanly
-    with _lock:
-        if _is_running():
-            return jsonify({"ok": False, "msg": "engine did not stop in time"})
-        _engine = TradingEngine(log_fn=_log_sink)
-        _thread = threading.Thread(target=_engine.run, daemon=True)
-        _thread.start()
-    return jsonify({"ok": True})
+    """Manual restart button: stop the engine (closing/recording any basket) and
+    start a fresh one, so a new STRATEGY / SYMBOL / TIMEFRAME takes effect."""
+    ok, msg = _restart_engine()
+    return jsonify({"ok": True}) if ok else jsonify({"ok": False, "msg": msg})
 
 
 if __name__ == "__main__":
