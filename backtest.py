@@ -245,6 +245,7 @@ _OVERRIDABLE = {
     "min_er": _cast_nullable,             # Trend Ride ER trend-quality gate (0/off = disabled)
     "er_period": _cast_int,               # ER lookback in bars
     "grid_step": _cast_num,
+    "lot_step": _cast_num,                # grid progressive-lot increment per level
     "basket_stop": _cast_num,
     "hard_stop": _cast_nullable,
 }

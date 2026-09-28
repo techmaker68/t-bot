@@ -39,9 +39,10 @@ class GridTrend(Strategy):
     trend_ma_period = None
 
     # Lot sizing. base_lot None = use config.LOT. lot_step = how much to add to
-    # the lot for each deeper grid trade (0.0 = flat = every trade the same size).
+    # the lot for each deeper grid trade. None = use config.LOT_STEP (the Config
+    # tab knob; 0.0 = flat). A subclass can pin its own progression (e.g. v4).
     base_lot = None
-    lot_step = 0.0
+    lot_step = None
 
     def _p(self, attr, cfg_name):
         """Effective value of a tunable: the strategy's override, else config."""
@@ -55,12 +56,14 @@ class GridTrend(Strategy):
         step, 3rd = base + 2*step, ... (progressive / pyramiding grid).
         """
         base = self._p("base_lot", "LOT")
-        return round(base + (trade_index - 1) * self.lot_step, 2)
+        step = self._p("lot_step", "LOT_STEP")
+        return round(base + (trade_index - 1) * step, 2)
 
     def params(self):
         """Effective tunables for this strategy (used by the dashboard display)."""
         base = self._p("base_lot", "LOT")
-        lot_display = (f"{base}+{self.lot_step}/lvl" if self.lot_step else base)
+        step = self._p("lot_step", "LOT_STEP")
+        lot_display = (f"{base}+{step}/lvl" if step else base)
         return {
             "PROFIT_TARGET": self._p("profit_target", "PROFIT_TARGET"),
             "BASKET_STOP": self._p("basket_stop", "BASKET_STOP"),

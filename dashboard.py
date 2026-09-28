@@ -263,10 +263,12 @@ PAGE = """
         <small class="cfgdesc">The trading logic that decides entries and exits. Its full description is shown in the box above.</small></label>
       <label>Symbol <span class="rq">restart</span><input id="cfg_SYMBOL" type="text">
         <small class="cfgdesc">Instrument to trade, e.g. XAUUSD (gold), BTCUSD, EURUSD. Change only while flat — a restart re-resolves it.</small></label>
-      <label>Timeframe <span class="rq">restart</span><select id="cfg_TIMEFRAME"><option>M1</option><option>M5</option><option>M15</option></select>
+      <label>Timeframe <span class="rq">restart</span><select id="cfg_TIMEFRAME" onchange="updateCfgHints()"><option>M1</option><option>M5</option><option>M15</option></select>
         <small class="cfgdesc">Candle size used for the trend filter. The trend MA is this many candles long (e.g. M5 × 12 = 1h).</small></label>
       <label>Lot size <input id="cfg_LOT" type="number" step="0.01" min="0.01">
         <small class="cfgdesc">Size of each individual order, in lots. 0.01 = the smallest (micro) size ≈ $1 per $1 gold move.</small></label>
+      <label>Lot step (+/level) <input id="cfg_LOT_STEP" type="number" step="0.01" min="0">
+        <small class="cfgdesc">GRID strategies: how much bigger each deeper grid trade is. 0 = flat (all same). 0.01 = 0.01, 0.02, 0.03… ⚠ Above 0 is averaging down — bigger wins but much bigger losing baskets. Single-position strategies (Trend Ride) ignore it.</small></label>
       <label>Grid step ($) <input id="cfg_GRID_STEP" type="number" step="0.1" min="0">
         <small class="cfgdesc">Grid strategies only: how far price must move against the basket ($) before adding another trade.</small></label>
       <label>Profit target ($) <input id="cfg_PROFIT_TARGET" type="number" step="0.1" min="0">
@@ -275,7 +277,7 @@ PAGE = """
         <small class="cfgdesc">Grid strategies only: combined loss ($, must be NEGATIVE) at which the basket is cut. e.g. -10.</small></label>
       <label>Max trades <input id="cfg_MAX_TRADES" type="number" step="1" min="1">
         <small class="cfgdesc">Maximum trades open at once in a basket (the grid depth cap).</small></label>
-      <label>Trend MA period <input id="cfg_TREND_MA_PERIOD" type="number" step="1" min="2">
+      <label>Trend MA period <input id="cfg_TREND_MA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
         <small class="cfgdesc">Moving-average length (in candles) used to judge trend direction. Bigger = slower & smoother, fewer flips.</small></label>
       <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
         <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
@@ -305,10 +307,10 @@ PAGE = """
         <small class="cfgdesc">Which strategy to replay. (pullback_scalp isn't supported.)</small></label>
       <label>Symbol<input id="bt_symbol" type="text" value="XAUUSD">
         <small class="cfgdesc">Instrument to pull history for, e.g. XAUUSD.</small></label>
-      <label>Timeframe<select id="bt_timeframe"><option>M1</option><option>M5</option><option>M15</option></select>
+      <label>Timeframe<select id="bt_timeframe" onchange="updateBtHints()"><option>M1</option><option>M5</option><option>M15</option></select>
         <small class="cfgdesc">Candle size. M1 = finer/slower, M5 = faster/coarser.</small></label>
-      <label>Bars<input id="bt_bars" type="number" value="5000" step="500" min="200">
-        <small class="cfgdesc">How many recent candles to test. M1×1440 ≈ 1 day; 10000 ≈ 1 week.</small></label>
+      <label>Bars<input id="bt_bars" type="number" value="5000" step="500" min="200" oninput="updateBtHints()">
+        <small class="cfgdesc">How many recent candles — the time span depends on the timeframe. On M5: 288 ≈ 1 day, 1440 ≈ 1 week, 6000 ≈ 1 month, 20000 ≈ 3.3 months. On M1 it's 5× shorter (1440 ≈ 1 day). Use ≥ a few thousand for a meaningful result.</small></label>
       <label>Spread (price)<input id="bt_spread" type="number" step="0.01" placeholder="auto (live)">
         <small class="cfgdesc">Cost per trade. Blank = use the symbol's current live spread.</small></label>
       <label>Commission ($/0.01 lot)<input id="bt_commission" type="number" step="0.01" value="0">
@@ -333,6 +335,8 @@ PAGE = """
         <small class="cfgdesc">Trend Ride: lookback for the Efficiency Ratio. Tuned 20.</small></label>
       <label>Grid step ($)<input id="ov_grid_step" type="number" step="0.5" placeholder="default">
         <small class="cfgdesc">Grid strategies: price move that adds the next trade.</small></label>
+      <label>Lot step (+/level)<input id="ov_lot_step" type="number" step="0.01" min="0" placeholder="default">
+        <small class="cfgdesc">Grid strategies: +lot per deeper level (0 = flat, 0.01 = 0.01,0.02,0.03…). Averaging down — test vs flat.</small></label>
       <label>Max trades<input id="ov_max_trades" type="number" step="1" min="1" placeholder="default">
         <small class="cfgdesc">Grid strategies: cap on trades per basket.</small></label>
       <label>Basket stop ($, negative)<input id="ov_basket_stop" type="number" step="1" placeholder="default">
@@ -462,7 +466,7 @@ function updateManual(st){
     document.getElementById('rhigh').value = pr[1];
   }
 }
-const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','GRID_STEP','PROFIT_TARGET',
+const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
   'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','NEW_BASKET_DELAY_SEC','DRY_RUN'];
 function toggleConfig(){
   const p=document.getElementById('cfgpanel');
@@ -489,6 +493,7 @@ async function loadConfig(){
     el.value = (k==='DRY_RUN') ? (s[k].value?'true':'false') : s[k].value;
   }
   showStratDesc();   // reflect the current strategy
+  updateCfgHints();  // make the candle→time hints match the loaded timeframe
 }
 async function saveConfig(){
   const body={};
@@ -535,6 +540,47 @@ async function restartEngine(){
   else { msg.style.color='var(--red)'; msg.textContent='✗ '+(j.msg||'failed'); }
   refresh();
 }
+// ---- timeframe-aware hint helpers: keep candle→time descriptions honest ----
+function _tfMin(tf){ return ({M1:1,M5:5,M15:15})[tf]||5; }
+function _r1(x){ return Math.round(x*10)/10; }
+function _humMins(m){
+  m=Math.round(m);
+  if(m<60) return m+'min';
+  if(m<1440) return _r1(m/60)+'h';
+  return _r1(m/1440)+'d';
+}
+function _candleTime(n,tf){ return _humMins(n*_tfMin(tf)); }
+function _setHint(id,html){ const el=document.getElementById(id); if(!el) return;
+  const d=el.parentElement.querySelector('.cfgdesc'); if(d) d.innerHTML=html; }
+function _barsSpan(bars,tf){
+  const d=bars/(1440/_tfMin(tf));               // 24h trading days
+  if(d<1) return _r1(d*24)+'h';
+  if(d<10) return _r1(d)+' trading days';
+  const wk=d/5;                                  // ~5 trading days/week (gold; crypto is 24/7 so a bit shorter)
+  if(wk<9) return _r1(wk)+' weeks';
+  return _r1(d/21.7)+' months';
+}
+function updateBtHints(){
+  const tf=(document.getElementById('bt_timeframe')||{}).value||'M5';
+  const perDay=Math.round(1440/_tfMin(tf));
+  const bars=parseInt((document.getElementById('bt_bars')||{}).value)||0;
+  const now=bars? ' Now '+bars+' ≈ <b>'+_barsSpan(bars,tf)+'</b>.' : '';
+  _setHint('bt_bars','Recent candles — the span depends on the timeframe. On '+tf+': '+perDay+
+    ' ≈ 1 day, '+(perDay*5)+' ≈ 1 week, '+Math.round(perDay*21.7)+' ≈ 1 month.'+now+
+    ' Use ≥ a few thousand for a meaningful result.');
+  _setHint('ov_trend_ma_period','Trend length in candles. On '+tf+': 20 ≈ '+_candleTime(20,tf)+
+    ' (tuned), 12 ≈ '+_candleTime(12,tf)+', 6 ≈ '+_candleTime(6,tf)+'.');
+  _setHint('ov_er_period','Lookback in candles for the Efficiency Ratio. On '+tf+', 20 ≈ '+
+    _candleTime(20,tf)+'. Tuned 20.');
+}
+function updateCfgHints(){
+  const tf=(document.getElementById('cfg_TIMEFRAME')||{}).value||'M5';
+  const v=parseInt((document.getElementById('cfg_TREND_MA_PERIOD')||{}).value)||12;
+  _setHint('cfg_TIMEFRAME','Candle size for the trend filter. At '+v+' candles the trend MA spans '+
+    _candleTime(v,tf)+' on '+tf+'. (Restart to apply.)');
+  _setHint('cfg_TREND_MA_PERIOD','MA length in candles. On '+tf+', '+v+' candles ≈ '+_candleTime(v,tf)+
+    '. Bigger = slower & smoother, fewer flips.');
+}
 async function toggleBacktest(){
   const p=document.getElementById('btpanel'); p.classList.toggle('open');
   if(p.classList.contains('open')){
@@ -550,13 +596,14 @@ async function toggleBacktest(){
       if(g.SYMBOL) document.getElementById('bt_symbol').value=g.SYMBOL.value;
       if(g.TIMEFRAME) document.getElementById('bt_timeframe').value=g.TIMEFRAME.value;
     }
+    updateBtHints();
     p.scrollIntoView({behavior:'smooth'});
   }
 }
 function cell(label,val,cls){ return '<div class="cell"><b class="'+(cls||'')+'">'+val+'</b><small>'+label+'</small></div>'; }
 async function runBacktest(){
   const ovKeys=['trend_ma_period','trail_start','trail_giveback',
-    'max_entry_range_ratio','min_er','er_period','grid_step','max_trades','basket_stop'];
+    'max_entry_range_ratio','min_er','er_period','grid_step','lot_step','max_trades','basket_stop'];
   const overrides={};
   ovKeys.forEach(k=>{ const v=document.getElementById('ov_'+k).value.trim();
     if(v!=='') overrides[k]=v; });

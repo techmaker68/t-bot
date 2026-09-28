@@ -78,6 +78,13 @@ STRATEGY = "trend_ride"
 # ─────────────────────────────────────────────────────────────────────────────
 
 LOT = 0.01                 # lot size PER individual trade
+# Progressive/pyramiding lot increment for GRID strategies: how much bigger each
+# DEEPER grid trade is than the previous one. 0.0 = flat (every grid trade the
+# same size). 0.01 = 0.01, 0.02, 0.03 ... (+1 base lot per level). Only grid
+# strategies use it; single-position strategies (e.g. Trend Ride) ignore it.
+# WARNING: >0 is averaging down — it puts the most size on when the trade is most
+# against you, which amplifies the big losing baskets. Backtest before using.
+LOT_STEP = 0.0
 MAX_TRADES = 10            # maximum trades open at once (grid depth cap)
 
 # Grid spacing, in GOLD PRICE dollars. The bot adds the next 0.01 trade only
@@ -155,6 +162,7 @@ _EDITABLE = {
     "SYMBOL":               (str,   lambda v: bool(v.strip()),      True),
     "TIMEFRAME":            (str,   lambda v: v in ("M1", "M5", "M15"), True),
     "LOT":                  (float, lambda v: 0 < v <= 100,         False),
+    "LOT_STEP":             (float, lambda v: 0 <= v <= 1,          False),
     "GRID_STEP":            (float, lambda v: v >= 0,               False),
     "PROFIT_TARGET":        (float, lambda v: v > 0,                False),
     "BASKET_STOP":          (float, lambda v: v < 0,                False),  # must be a loss
