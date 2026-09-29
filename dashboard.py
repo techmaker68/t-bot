@@ -279,6 +279,8 @@ PAGE = """
         <small class="cfgdesc">Maximum trades open at once in a basket (the grid depth cap).</small></label>
       <label>Trend MA period <input id="cfg_TREND_MA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
         <small class="cfgdesc">Moving-average length (in candles) used to judge trend direction. Bigger = slower & smoother, fewer flips.</small></label>
+      <label>Trend EMA period <input id="cfg_TREND_EMA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
+        <small class="cfgdesc">EMA200 Trend strategy only: EMA length in candles. Trend is BULLISH while the last closed candle is above this EMA, BEARISH when a candle closes below it. 200 on M1 = the classic 200-EMA.</small></label>
       <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
         <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
@@ -323,6 +325,8 @@ PAGE = """
     <div class="cfggrid">
       <label>Trend MA period (candles)<input id="ov_trend_ma_period" type="number" step="1" min="2" placeholder="default">
         <small class="cfgdesc">Trend length in candles. On M5: 20 ≈ 100min (tuned), 12 = 1h, 6 = 30m.</small></label>
+      <label>Trend EMA period (candles)<input id="ov_trend_ema_period" type="number" step="1" min="2" placeholder="default">
+        <small class="cfgdesc">EMA200 Trend strategy: EMA length in candles. On M1, 200 ≈ 3.3h.</small></label>
       <label>Trail arm ($)<input id="ov_trail_start" type="number" step="0.5" placeholder="default">
         <small class="cfgdesc">Trend Ride / v13: profit level that arms the trailing lock. "off" = no trail.</small></label>
       <label>Trail give-back ($)<input id="ov_trail_giveback" type="number" step="0.1" placeholder="default">
@@ -467,7 +471,7 @@ function updateManual(st){
   }
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
-  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','NEW_BASKET_DELAY_SEC','DRY_RUN'];
+  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','NEW_BASKET_DELAY_SEC','DRY_RUN'];
 function toggleConfig(){
   const p=document.getElementById('cfgpanel');
   p.classList.toggle('open');
@@ -572,6 +576,9 @@ function updateBtHints(){
     ' (tuned), 12 ≈ '+_candleTime(12,tf)+', 6 ≈ '+_candleTime(6,tf)+'.');
   _setHint('ov_er_period','Lookback in candles for the Efficiency Ratio. On '+tf+', 20 ≈ '+
     _candleTime(20,tf)+'. Tuned 20.');
+  const ep=parseInt((document.getElementById('ov_trend_ema_period')||{}).value)||200;
+  _setHint('ov_trend_ema_period','EMA200 strategy: EMA length in candles. On '+tf+', '+ep+' ≈ '+
+    _candleTime(ep,tf)+'.');
 }
 function updateCfgHints(){
   const tf=(document.getElementById('cfg_TIMEFRAME')||{}).value||'M5';
@@ -580,6 +587,9 @@ function updateCfgHints(){
     _candleTime(v,tf)+' on '+tf+'. (Restart to apply.)');
   _setHint('cfg_TREND_MA_PERIOD','MA length in candles. On '+tf+', '+v+' candles ≈ '+_candleTime(v,tf)+
     '. Bigger = slower & smoother, fewer flips.');
+  const ev=parseInt((document.getElementById('cfg_TREND_EMA_PERIOD')||{}).value)||200;
+  _setHint('cfg_TREND_EMA_PERIOD','EMA200 Trend strategy only: EMA length in candles. On '+tf+', '+ev+
+    ' candles ≈ '+_candleTime(ev,tf)+'. Long above the EMA, short when a candle closes below it.');
 }
 async function toggleBacktest(){
   const p=document.getElementById('btpanel'); p.classList.toggle('open');
@@ -602,7 +612,7 @@ async function toggleBacktest(){
 }
 function cell(label,val,cls){ return '<div class="cell"><b class="'+(cls||'')+'">'+val+'</b><small>'+label+'</small></div>'; }
 async function runBacktest(){
-  const ovKeys=['trend_ma_period','trail_start','trail_giveback',
+  const ovKeys=['trend_ma_period','trend_ema_period','trail_start','trail_giveback',
     'max_entry_range_ratio','min_er','er_period','grid_step','lot_step','max_trades','basket_stop'];
   const overrides={};
   ovKeys.forEach(k=>{ const v=document.getElementById('ov_'+k).value.trim();
@@ -859,6 +869,7 @@ def api_status():
             "PROFIT_TARGET": _eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
             "BASKET_STOP": _eff.get("BASKET_STOP", config.BASKET_STOP),
             "TREND_MA_PERIOD": _eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
+            "TREND_EMA_PERIOD": _eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})

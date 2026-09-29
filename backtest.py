@@ -29,6 +29,7 @@ class _SimMT5:
         self._bars = bars
         self._closes = [b["close"] for b in bars]
         self.i = 0                     # index of the current bar
+        self._ema_cache = {}           # period -> full EMA series (computed once)
 
     def moving_average(self, symbol, period, shift=0):
         end = self.i - shift + 1       # inclusive of the current bar i
@@ -63,6 +64,41 @@ class _SimMT5:
         if vol <= 0:
             return None
         return net / vol
+
+    def _ema_series(self, period):
+        """Full-length EMA series (None until seeded at index period-1). Computed
+        once per period and cached, so per-bar lookups stay O(1) over long runs."""
+        closes = self._closes
+        n = len(closes)
+        out = [None] * n
+        if n < period:
+            return out
+        k = 2.0 / (period + 1)
+        val = sum(closes[:period]) / period      # seed = SMA of the first `period`
+        out[period - 1] = val
+        for idx in range(period, n):
+            val = closes[idx] * k + val * (1.0 - k)
+            out[idx] = val
+        return out
+
+    def ema(self, symbol, period, shift=0):
+        # EMA at bar (i - shift), using only closes up to that bar (no look-ahead).
+        series = self._ema_cache.get(period)
+        if series is None:
+            series = self._ema_series(period)
+            self._ema_cache[period] = series
+        idx = self.i - shift
+        if idx < 0 or idx >= len(series):
+            return None
+        return series[idx]
+
+    def last_closed_close(self, symbol, shift=0):
+        # In a bar-close backtest the bar being acted on (i) IS the latest closed
+        # candle, so shift=0 -> close[i]. Mirrors the live 'last completed candle'.
+        idx = self.i - shift
+        if idx < 0 or idx >= len(self._closes):
+            return None
+        return self._closes[idx]
 
 
 class _Tick:
@@ -236,6 +272,7 @@ def _cast_nullable(x):
 
 _OVERRIDABLE = {
     "trend_ma_period": _cast_int,
+    "trend_ema_period": _cast_int,        # EMA200 strategy: EMA trend length in bars
     "max_trades": _cast_int,
     "range_period": _cast_int,
     "trail_start": _cast_nullable,        # trend_ride trailing arm (None = off)
@@ -286,8 +323,14 @@ def run_backtest(strategy_key, symbol, timeframe, count, spread=None,
     bars, contract, name, def_spread = fetch_bars(symbol, timeframe, count)
     sp = def_spread if spread in (None, "") else float(spread)
     period = int(getattr(strat, "trend_ma_period", None) or config.TREND_MA_PERIOD)
+    # EMA strategies need enough bars to seed the EMA before the first decision.
+    ema_need = 0
+    if hasattr(strat, "trend_ema_period"):
+        ema_need = int(getattr(strat, "trend_ema_period", None)
+                       or getattr(config, "TREND_EMA_PERIOD", 200)) + 1
     need = max(period + int(getattr(config, "TREND_SLOPE_LOOKBACK", 3)) + 2,
-               int(getattr(strat, "range_period", 0)) + 1)
+               int(getattr(strat, "range_period", 0)) + 1,
+               ema_need)
     warmup = min(len(bars) - 1, need)
     trades = simulate(strat, bars, contract, sp, float(commission or 0.0), name, warmup)
     return {

@@ -85,6 +85,21 @@ class Context:
         """Moving average of closes on config.TIMEFRAME (shift for slope)."""
         return self._mt5c.moving_average(self.symbol, period, shift)
 
+    def ema(self, period, shift=0):
+        """Exponential moving average of closes on config.TIMEFRAME (completed
+        bars only; shift for slope). None if the data source can't provide it."""
+        fn = getattr(self._mt5c, "ema", None)
+        return fn(self.symbol, period, shift) if fn else None
+
+    def trend_close(self, shift=0):
+        """Close of the latest fully-formed candle, for 'candle closed above/below
+        a line' trend rules. Falls back to the live mid if unavailable."""
+        fn = getattr(self._mt5c, "last_closed_close", None)
+        if fn is None:
+            return self.mid
+        v = fn(self.symbol, shift)
+        return self.mid if v is None else v
+
     def range_ratio(self, period):
         """Latest candle's high-low range / average range over the prior `period`
         bars. >1 = the latest candle is bigger than usual (a spike). None if the

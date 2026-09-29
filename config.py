@@ -64,6 +64,10 @@ TIMEFRAME = "M5"
 #                              (12 on M5) instead of ~4h.
 #   "grid_trend_fast30m"    -> Strategy 7: Strategy 2 with a 30-min trend MA
 #                              (6 on M5), the fastest trend variant.
+#   "ema200_trend"          -> EMA200 Trend: single trade on M1, long above the
+#                              EMA200 / short when a candle closes below it; exits
+#                              on trend flip or basket stop. No grid. Standalone —
+#                              set TIMEFRAME=M1 when running this one.
 #   "hedge_recovery"        -> Strategy 8: grids the core, then hedges the losing
 #                              side and HARVESTS hedge profits; +$1 / -$15.
 #   "hedge_breakeven"       -> Strategy 9: like v8 but hedges stack as pure cushion
@@ -104,6 +108,14 @@ BASKET_STOP = -10.0
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
 TREND_MA_PERIOD = 50
+
+# EMA trend filter length, in TIMEFRAME candles. Used by the EMA200 Trend
+# strategy ("ema200_trend"):
+# when the latest CLOSED candle is above this EMA the trend is BULLISH (BUY),
+# when a candle closes below it the trend is BEARISH (SELL). 200 on M1 = the
+# classic 200-period EMA. Only strategies that use an EMA read this; MA-based
+# strategies ignore it.
+TREND_EMA_PERIOD = 200
 
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
@@ -168,6 +180,7 @@ _EDITABLE = {
     "BASKET_STOP":          (float, lambda v: v < 0,                False),  # must be a loss
     "MAX_TRADES":           (int,   lambda v: 1 <= v <= 100,        False),
     "TREND_MA_PERIOD":      (int,   lambda v: 2 <= v <= 1000,       False),
+    "TREND_EMA_PERIOD":     (int,   lambda v: 2 <= v <= 2000,       False),
     "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
     "DRY_RUN":              (bool,  lambda v: True,                 False),
 }

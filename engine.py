@@ -100,6 +100,7 @@ class TradingEngine:
             "PROFIT_TARGET": eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
             "BASKET_STOP": eff.get("BASKET_STOP", config.BASKET_STOP),
             "TREND_MA_PERIOD": eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
+            "TREND_EMA_PERIOD": eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
             "TIMEFRAME": config.TIMEFRAME,
             "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS,

@@ -27,15 +27,19 @@ from .grid_trend_fast30m import GridTrendFast30m
 
 class GridTrendTrail(GridTrendFast30m):
     key = "grid_trend_trail"
-    name = "Grid Trend + Trailing (v13)"
-    description = ("v7 grid + 30-min trend, but the basket take-profit TRAILS: "
-                  "arm at +$1, then close on a give-back from the peak. Stop -$10.")
+    name = "Trend + Trailing (v13, no grid)"
+    description = ("30-min trend, ONE trade at a time (grid removed — never adds "
+                  "into a loser). Trailing take-profit: arm at +$1.5, then close "
+                  "on a give-back from the peak. Stop -$10.")
 
     trend_ma_period = 6        # 30-minute trend, inherited from v7
     basket_stop = -10.0        # unchanged from the request ("stop remains at 10")
+    # GRID REMOVED: pinned to a single position so it can never add into a losing
+    # move (that was the source of the -$70 baskets). Everything else is kept.
+    max_trades = 1
 
     # Trailing basket profit:
-    trail_arm = 1.0            # arm the trail once basket P&L first reaches this
+    trail_arm = 1.5            # arm the trail once basket P&L first reaches this
     trail_giveback = 0.5       # close if basket gives back this much from its peak
 
     def __init__(self, config):

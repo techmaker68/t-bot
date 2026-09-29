@@ -85,6 +85,41 @@ def moving_average(symbol, period, shift=0):
     return sum(closes) / len(closes)
 
 
+def ema(symbol, period, shift=0):
+    """Exponential moving average of closes on config.TIMEFRAME, using COMPLETED
+    bars only (starts at the last closed bar, i.e. skips the still-forming one).
+
+    shift = 0  -> EMA at the most recent CLOSED bar.
+    shift = N  -> EMA as it was N closed bars ago (for slope, if ever needed).
+    Seeded with an SMA of the oldest `period` closes, then iterated forward over
+    ~5x period of history so it converges. Returns float or None if short history.
+    """
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    lookback = period * 5
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1 + shift, lookback)  # 1 = skip forming bar
+    if rates is None or len(rates) < period + 1:
+        return None
+    closes = [float(r["close"]) for r in rates]     # oldest -> newest (last = latest closed)
+    k = 2.0 / (period + 1)
+    ema_val = sum(closes[:period]) / period          # seed = SMA of the oldest `period`
+    for c in closes[period:]:
+        ema_val = c * k + ema_val * (1.0 - k)
+    return ema_val
+
+
+def last_closed_close(symbol, shift=0):
+    """Close of the last COMPLETED bar on config.TIMEFRAME (shift>0 = older bars).
+
+    Skips the still-forming bar, so a 'candle closed above/below X' rule is stable
+    within the current candle instead of flipping on every tick.
+    """
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1 + shift, 1)   # 1 = skip forming bar
+    if rates is None or len(rates) < 1:
+        return None
+    return float(rates[-1]["close"])
+
+
 def range_ratio(symbol, period):
     """Latest candle's high-low range divided by the average range of the prior
     `period` bars on config.TIMEFRAME. >1 means the current candle is unusually
