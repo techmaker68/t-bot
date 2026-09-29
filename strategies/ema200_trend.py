@@ -14,16 +14,17 @@ can't affect their logic. Built to run on the 1-minute chart:
     within the forming minute instead of flipping on every tick.
   - ONE trade at a time (no grid): opens a single trade in the trend direction.
   - Exits the open trade on:
-      * a TREND FLIP  — a candle closes back across the EMA200 against the trade
-        (the natural "the trend is now the other way" exit), or
+      * TRAILING PROFIT-LOCK — once floating profit first reaches `trail_start`
+        ($1.50) it arms a trailing lock; if profit then gives back `trail_giveback`
+        ($0.50) from its highest point, it closes and banks the winner. The peak
+        keeps trailing up while the move runs, so a strong trend is NOT capped, or
+      * a TREND FLIP  — a candle closes back across the EMA200 against the trade, or
       * the BASKET_STOP safety (combined loss cap, e.g. -$10).
-    It deliberately does NOT use a small fixed profit target by default — capping
-    winners is what kills a trend follower's edge. Flip `use_profit_target = True`
-    if you ever want the fixed +PROFIT_TARGET exit back.
 
 CONFIG USED
   TREND_EMA_PERIOD (200), BASKET_STOP, LOT. TIMEFRAME should be "M1".
-  (PROFIT_TARGET only if use_profit_target is turned on.)
+  Trailing knobs (trail_start / trail_giveback) are strategy defaults; the
+  Backtest tab can override them per run.
 """
 
 from .grid_trend import GridTrend
@@ -34,12 +35,35 @@ class EMA200Trend(GridTrend):
     key = "ema200_trend"
     name = "EMA200 Trend (M1, single trade)"
     description = ("Single trade on M1: long while the last closed candle is above "
-                  "the EMA200, short when a candle closes below it. Exits on an "
-                  "EMA200 trend flip or the basket stop. No grid. Set TIMEFRAME=M1.")
+                  "the EMA200, short when a candle closes below it. Trailing "
+                  "profit-lock (arms at +$1.50); exits on the lock, an EMA200 "
+                  "trend flip, or the basket stop. No grid. Set TIMEFRAME=M1.")
 
     max_trades = 1                       # single trade, no grid
     trend_ema_period = None              # None -> config.TREND_EMA_PERIOD (200)
-    use_profit_target = False            # ride the trend; exit on flip/stop, not a fixed +$ target
+
+    # Trailing profit-lock (in account dollars, on the single open trade): arm once
+    # floating profit first reaches `trail_start`, then close if it gives back
+    # `trail_giveback` from its peak. The peak trails up with the move, so a strong
+    # trend is not capped. Set trail_start = None to disable (flip/stop-only exit).
+    trail_start = 1.5
+    trail_giveback = 0.5
+
+    # Optional fixed take-profit instead of / in addition to the trail. Off by
+    # default (the trailing lock is the profit exit). If on, closes at +PROFIT_TARGET.
+    use_profit_target = False
+
+    def __init__(self, config):
+        super().__init__(config)
+        if self.trail_start is not None and (
+                self.trail_start <= 0 or self.trail_giveback <= 0):
+            raise ValueError("trail_start and trail_giveback must be positive")
+        self._reset_trade()
+
+    def _reset_trade(self):
+        self._ticket = None
+        self._peak_pnl = None
+        self._armed = False
 
     def _trend(self, ctx):
         """BULLISH ('BUY') / BEARISH ('SELL') from the last CLOSED candle vs the
@@ -59,28 +83,53 @@ class EMA200Trend(GridTrend):
     def evaluate(self, ctx):
         stop = self._p("basket_stop", "BASKET_STOP")
 
-        # 1) Exits on the open trade.
-        if ctx.count:
-            if ctx.pnl <= stop:
-                return Decision.close("stop")
-            if self.use_profit_target:
-                target = self._p("profit_target", "PROFIT_TARGET")
-                if ctx.pnl >= target:
-                    return Decision.close("target")
-            trend = self._trend(ctx)
-            if trend is not None and trend != ctx.direction:
-                return Decision.close("trend-flip")     # EMA200 flipped against us
-            return Decision.hold(f"holding {ctx.direction} (EMA200 trend)")
+        # ---- Flat: open a single trade in the EMA200 trend direction ----
+        if ctx.count == 0:
+            self._reset_trade()
+            direction = self._trend(ctx)
+            if direction is None:
+                return Decision.hold("waiting for EMA200 history")
+            return Decision.open(direction, self.lot_for(1))
 
-        # 2) Flat -> open a single trade in the EMA200 trend direction.
-        direction = self._trend(ctx)
-        if direction is None:
-            return Decision.hold("waiting for EMA200 history")
-        return Decision.open(direction, self.lot_for(1))
+        # ---- Holding: manage the single position ----
+        held = ctx.direction
+        pos = ctx.positions[0]
+        if self._ticket != pos.ticket:          # new trade -> start tracking it
+            self._ticket = pos.ticket
+            self._peak_pnl = ctx.pnl
+            self._armed = False
+        if ctx.pnl > self._peak_pnl:
+            self._peak_pnl = ctx.pnl
+
+        # 1) Basket stop safety.
+        if ctx.pnl <= stop:
+            return Decision.close("stop")
+
+        # 2) Optional fixed take-profit (off by default).
+        if self.use_profit_target:
+            target = self._p("profit_target", "PROFIT_TARGET")
+            if ctx.pnl >= target:
+                return Decision.close("target")
+
+        # 3) Trailing profit-lock: arm at trail_start, exit on giveback from peak.
+        if self.trail_start is not None:
+            if not self._armed and self._peak_pnl >= self.trail_start:
+                self._armed = True
+            if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
+                return Decision.close("trail_lock")
+
+        # 4) Trend flip -> close (the opposite side opens next loop).
+        trend = self._trend(ctx)
+        if trend is not None and trend != held:
+            return Decision.close("trend-flip")
+
+        return Decision.hold(
+            f"riding {held} / pnl ${ctx.pnl:.2f} / peak ${self._peak_pnl:.2f}"
+            + (" [locked]" if self._armed else ""))
 
     def params(self):
         p = super().params()
         p["TREND_EMA_PERIOD"] = self._p("trend_ema_period", "TREND_EMA_PERIOD")
-        # A single-trade EMA follower ignores grid depth / grid MA length.
-        p.pop("GRID_STEP", None)
+        p["PROFIT_TARGET"] = self.trail_start or 0    # shown as the trail arm level
+        p.pop("GRID_STEP", None)                      # no grid
         return p
