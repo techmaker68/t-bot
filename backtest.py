@@ -284,6 +284,7 @@ def _cast_nullable(x):
 _OVERRIDABLE = {
     "trend_ma_period": _cast_int,
     "trend_ema_period": _cast_int,        # EMA200 strategy: EMA trend length in bars
+    "reentry_pullback": _cast_nullable,   # EMA200 strategy: $ pullback before same-side re-entry (off = 0)
     "max_trades": _cast_int,
     "range_period": _cast_int,
     "trail_start": _cast_nullable,        # trend_ride trailing arm (None = off)

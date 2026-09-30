@@ -8,23 +8,29 @@ can't affect their logic. Built to run on the 1-minute chart:
     candles.
   - Trend from the EMA200 (exponential MA of the last `TREND_EMA_PERIOD` closed
     candles, default 200):
-      * the latest CLOSED 1-min candle ABOVE the EMA200  -> trend BULLISH -> BUY
-      * a 1-min candle CLOSES BELOW the EMA200            -> trend BEARISH -> SELL
+      * the latest CLOSED candle ABOVE the EMA200  -> trend BULLISH -> BUY
+      * a candle CLOSES BELOW the EMA200            -> trend BEARISH -> SELL
     Using the last *closed* candle (not the live tick) keeps the signal stable
-    within the forming minute instead of flipping on every tick.
+    within the forming candle instead of flipping on every tick.
   - ONE trade at a time (no grid): opens a single trade in the trend direction.
   - Exits the open trade on:
-      * TRAILING PROFIT-LOCK — once floating profit first reaches `trail_start`
-        ($1.50) it arms a trailing lock; if profit then gives back `trail_giveback`
-        ($0.50) from its highest point, it closes and banks the winner. The peak
-        keeps trailing up while the move runs, so a strong trend is NOT capped, or
-      * a TREND FLIP  — a candle closes back across the EMA200 against the trade, or
-      * the BASKET_STOP safety (combined loss cap, e.g. -$10).
+      * TRAILING PROFIT-LOCK — arm at `trail_start` ($1.50), close on a
+        `trail_giveback` ($0.50) give-back from the peak, or
+      * a TREND FLIP — a candle closes back across the EMA200 against the trade, or
+      * the BASKET_STOP safety (combined loss cap, e.g. -$18).
+
+  RE-ENTRY PULLBACK COOLDOWN (`REENTRY_PULLBACK`, both directions)
+    After a SAME-direction exit (trailing lock / stop / target), don't re-open the
+    same side at the same price — wait for price to pull back this many dollars
+    first (buy the dip in an uptrend, sell the rip in a downtrend). This turns the
+    immediate re-entry into a better-priced one and skips churning a continuing
+    pullback. A genuine TREND FLIP still opens the opposite side immediately (the
+    cooldown is cleared). 0 (or None -> config.REENTRY_PULLBACK) = disabled.
 
 CONFIG USED
-  TREND_EMA_PERIOD (200), BASKET_STOP, LOT. TIMEFRAME should be "M1".
+  TREND_EMA_PERIOD (200), REENTRY_PULLBACK ($8), BASKET_STOP, LOT. TIMEFRAME M1.
   Trailing knobs (trail_start / trail_giveback) are strategy defaults; the
-  Backtest tab can override them per run.
+  Backtest tab can override them, plus REENTRY_PULLBACK, per run.
 """
 
 from .grid_trend import GridTrend
@@ -34,34 +40,32 @@ from .base import Decision
 class EMA200Trend(GridTrend):
     key = "ema200_trend"
     name = "EMA200 Trend (M1, single trade)"
-    description = ("Single trade on M1: long while the last closed candle is above "
-                  "the EMA200, short when a candle closes below it. Trailing "
-                  "profit-lock (arms at +$1.50); exits on the lock, an EMA200 "
-                  "trend flip, or the basket stop. No grid. Set TIMEFRAME=M1.")
+    description = ("Single trade: long while the last closed candle is above the "
+                  "EMA200, short when a candle closes below it. Trailing profit-lock, "
+                  "and a re-entry pullback cooldown (waits for a $ pullback before "
+                  "re-opening the same side). Exits on lock, trend flip, or stop. "
+                  "No grid. Set TIMEFRAME=M1.")
 
     max_trades = 1                       # single trade, no grid
     trend_ema_period = None              # None -> config.TREND_EMA_PERIOD (200)
 
-    # Trailing profit-lock (in account dollars, on the single open trade): arm once
-    # floating profit first reaches `trail_start`, then close if it gives back
-    # `trail_giveback` from its peak. The peak trails up with the move, so a strong
-    # trend is not capped. Set trail_start = None to disable (flip/stop-only exit).
+    # Trailing profit-lock (account $, on the single open trade): arm once floating
+    # profit first reaches `trail_start`, then close if it gives back
+    # `trail_giveback` from its peak. Set trail_start = None to disable.
     trail_start = 1.5
     trail_giveback = 0.5
 
-    # Optional fixed take-profit instead of / in addition to the trail. Off by
-    # default (the trailing lock is the profit exit). If on, closes at +PROFIT_TARGET.
+    # Optional fixed take-profit instead of the trail. Off by default.
     use_profit_target = False
 
-    # ATR-adaptive stop / trail (off by default). When use_atr is True the
-    # DOLLAR trail above is replaced by levels scaled to current volatility (ATR,
-    # in PRICE units, over atr_period bars), so they widen in fast markets and
-    # tighten in calm ones:
-    #   * stop      = close if price runs `atr_stop_mult` x ATR against the entry
-    #   * trail arm = arm once price is `atr_arm_mult` x ATR in your favour
-    #   * give-back = close if it then retraces `atr_giveback_mult` x ATR from peak
-    # The dollar BASKET_STOP still applies as an outer safety in both modes.
-    # Set atr_arm_mult = 0 to ride to the trend flip (ATR stop only, no trail-lock).
+    # Re-entry pullback cooldown, in price dollars (both directions). None reads
+    # config.REENTRY_PULLBACK (default $8); 0 = disabled (immediate re-entry).
+    reentry_pullback = None
+
+    # ATR-adaptive stop / trail (off by default). When use_atr is True the DOLLAR
+    # trail is replaced by ATR-scaled levels (see mt5_client.atr). The dollar
+    # BASKET_STOP still applies as an outer safety. atr_arm_mult = 0 -> ATR stop
+    # only (ride to the flip, no trail-lock).
     use_atr = False
     atr_period = 14
     atr_stop_mult = 2.0
@@ -74,12 +78,20 @@ class EMA200Trend(GridTrend):
                 self.trail_start <= 0 or self.trail_giveback <= 0):
             raise ValueError("trail_start and trail_giveback must be positive")
         self._reset_trade()
+        # {"dir","ref"}: after a same-direction exit, hold that side out until price
+        # pulls back REENTRY_PULLBACK from `ref`. None = no cooldown pending.
+        self._reenter_gate = None
 
     def _reset_trade(self):
         self._ticket = None
         self._peak_pnl = None
         self._peak_fav = 0.0        # peak favourable PRICE excursion (ATR mode)
         self._armed = False
+
+    def _arm_cooldown(self, direction, price):
+        """After a same-direction exit, require a pullback before re-entering."""
+        pb = self._p("reentry_pullback", "REENTRY_PULLBACK")
+        self._reenter_gate = {"dir": direction, "ref": price} if pb else None
 
     def _trend(self, ctx):
         """BULLISH ('BUY') / BEARISH ('SELL') from the last CLOSED candle vs the
@@ -105,6 +117,20 @@ class EMA200Trend(GridTrend):
             direction = self._trend(ctx)
             if direction is None:
                 return Decision.hold("waiting for EMA200 history")
+
+            # Re-entry pullback cooldown (both directions). A trend FLIP (opposite
+            # side) is not gated — the gate only holds out the SAME direction.
+            pb = self._p("reentry_pullback", "REENTRY_PULLBACK")
+            gate = self._reenter_gate
+            if pb and gate is not None and gate["dir"] == direction:
+                pulled = ((direction == "BUY" and ctx.mid <= gate["ref"] - pb) or
+                          (direction == "SELL" and ctx.mid >= gate["ref"] + pb))
+                if not pulled:
+                    return Decision.hold(
+                        f"{direction} cooldown: waiting for a ${pb:.0f} pullback "
+                        f"from {gate['ref']:.2f}")
+
+            self._reenter_gate = None
             return Decision.open(direction, self.lot_for(1))
 
         # ---- Holding: manage the single position ----
@@ -118,8 +144,9 @@ class EMA200Trend(GridTrend):
         if ctx.pnl > self._peak_pnl:
             self._peak_pnl = ctx.pnl
 
-        # 1) Outer dollar safety stop (applies in BOTH modes).
+        # 1) Outer dollar safety stop (both modes) -> arm the cooldown.
         if ctx.pnl <= stop:
+            self._arm_cooldown(held, ctx.mid)
             return Decision.close("stop")
 
         atr = ctx.atr(self.atr_period) if self.use_atr else None
@@ -129,30 +156,33 @@ class EMA200Trend(GridTrend):
             fav = (ctx.bid - entry) if held == "BUY" else (entry - ctx.ask)
             if fav > self._peak_fav:
                 self._peak_fav = fav
-            # ATR stop: price ran atr_stop_mult x ATR against the entry.
             if fav <= -self.atr_stop_mult * atr:
+                self._arm_cooldown(held, ctx.mid)
                 return Decision.close("atr_stop")
-            # ATR trailing lock: arm at atr_arm_mult x ATR profit, exit on giveback.
             if self.atr_arm_mult:
                 if not self._armed and self._peak_fav >= self.atr_arm_mult * atr:
                     self._armed = True
                 if self._armed and (self._peak_fav - fav) >= self.atr_giveback_mult * atr:
+                    self._arm_cooldown(held, ctx.mid)
                     return Decision.close("atr_trail")
         else:
             # --- Fixed dollar take-profit / trailing lock ---
             if self.use_profit_target:
                 target = self._p("profit_target", "PROFIT_TARGET")
                 if ctx.pnl >= target:
+                    self._arm_cooldown(held, ctx.mid)
                     return Decision.close("target")
             if self.trail_start is not None:
                 if not self._armed and self._peak_pnl >= self.trail_start:
                     self._armed = True
                 if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
+                    self._arm_cooldown(held, ctx.mid)
                     return Decision.close("trail_lock")
 
-        # Trend flip -> close (the opposite side opens next loop).
+        # Trend flip -> clear cooldown, close (the opposite side opens next loop).
         trend = self._trend(ctx)
         if trend is not None and trend != held:
+            self._reenter_gate = None
             return Decision.close("trend-flip")
 
         return Decision.hold(
@@ -162,6 +192,7 @@ class EMA200Trend(GridTrend):
     def params(self):
         p = super().params()
         p["TREND_EMA_PERIOD"] = self._p("trend_ema_period", "TREND_EMA_PERIOD")
+        p["REENTRY_PULLBACK"] = self._p("reentry_pullback", "REENTRY_PULLBACK")
         p["PROFIT_TARGET"] = self.trail_start or 0    # shown as the trail arm level
         p.pop("GRID_STEP", None)                      # no grid
         return p

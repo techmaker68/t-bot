@@ -117,6 +117,14 @@ TREND_MA_PERIOD = 50
 # strategies ignore it.
 TREND_EMA_PERIOD = 200
 
+# Re-entry pullback cooldown for the EMA200 Trend strategy, in PRICE dollars.
+# After a same-direction exit it waits for price to pull back this far before
+# re-opening the same side (buy the dip in an uptrend / sell the rip in a
+# downtrend). A trend flip opens the opposite side immediately. 0 = disabled
+# (re-enter right away). Backtest-tuned to ~$8 on gold M5. Only the EMA200 Trend
+# strategy reads this.
+REENTRY_PULLBACK = 8.0
+
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
@@ -181,6 +189,7 @@ _EDITABLE = {
     "MAX_TRADES":           (int,   lambda v: 1 <= v <= 100,        False),
     "TREND_MA_PERIOD":      (int,   lambda v: 2 <= v <= 1000,       False),
     "TREND_EMA_PERIOD":     (int,   lambda v: 2 <= v <= 2000,       False),
+    "REENTRY_PULLBACK":     (float, lambda v: 0 <= v <= 200,        False),
     "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
     "DRY_RUN":              (bool,  lambda v: True,                 False),
 }

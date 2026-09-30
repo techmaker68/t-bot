@@ -281,6 +281,8 @@ PAGE = """
         <small class="cfgdesc">Moving-average length (in candles) used to judge trend direction. Bigger = slower & smoother, fewer flips.</small></label>
       <label>Trend EMA period <input id="cfg_TREND_EMA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
         <small class="cfgdesc">EMA200 Trend strategy only: EMA length in candles. Trend is BULLISH while the last closed candle is above this EMA, BEARISH when a candle closes below it. 200 on M1 = the classic 200-EMA.</small></label>
+      <label>Re-entry pullback ($) <input id="cfg_REENTRY_PULLBACK" type="number" step="0.5" min="0">
+        <small class="cfgdesc">EMA200 Trend strategy only: after a same-direction exit, wait for price to pull back this many $ before re-opening the same side (buy the dip / sell the rip). A trend flip opens the opposite side immediately. 0 = re-enter immediately. Tuned ≈ $8 on gold.</small></label>
       <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
         <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
@@ -327,6 +329,8 @@ PAGE = """
         <small class="cfgdesc">Trend length in candles. On M5: 20 ≈ 100min (tuned), 12 = 1h, 6 = 30m.</small></label>
       <label>Trend EMA period (candles)<input id="ov_trend_ema_period" type="number" step="1" min="2" placeholder="default">
         <small class="cfgdesc">EMA200 Trend strategy: EMA length in candles. On M1, 200 ≈ 3.3h.</small></label>
+      <label>Re-entry pullback ($)<input id="ov_reentry_pullback" type="number" step="0.5" min="0" placeholder="default">
+        <small class="cfgdesc">EMA200 Trend: $ pullback before re-opening the same side. "off"/0 = immediate. Tuned ≈ $8.</small></label>
       <label>Trail arm ($)<input id="ov_trail_start" type="number" step="0.5" placeholder="default">
         <small class="cfgdesc">Trend Ride / v13: profit level that arms the trailing lock. "off" = no trail.</small></label>
       <label>Trail give-back ($)<input id="ov_trail_giveback" type="number" step="0.1" placeholder="default">
@@ -471,7 +475,7 @@ function updateManual(st){
   }
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
-  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','NEW_BASKET_DELAY_SEC','DRY_RUN'];
+  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
 function toggleConfig(){
   const p=document.getElementById('cfgpanel');
   p.classList.toggle('open');
@@ -612,7 +616,7 @@ async function toggleBacktest(){
 }
 function cell(label,val,cls){ return '<div class="cell"><b class="'+(cls||'')+'">'+val+'</b><small>'+label+'</small></div>'; }
 async function runBacktest(){
-  const ovKeys=['trend_ma_period','trend_ema_period','trail_start','trail_giveback',
+  const ovKeys=['trend_ma_period','trend_ema_period','reentry_pullback','trail_start','trail_giveback',
     'max_entry_range_ratio','min_er','er_period','grid_step','lot_step','max_trades','basket_stop'];
   const overrides={};
   ovKeys.forEach(k=>{ const v=document.getElementById('ov_'+k).value.trim();
@@ -870,6 +874,7 @@ def api_status():
             "BASKET_STOP": _eff.get("BASKET_STOP", config.BASKET_STOP),
             "TREND_MA_PERIOD": _eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
             "TREND_EMA_PERIOD": _eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
+            "REENTRY_PULLBACK": _eff.get("REENTRY_PULLBACK", config.REENTRY_PULLBACK),
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})
