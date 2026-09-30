@@ -62,6 +62,14 @@ class EMA200Trend(GridTrend):
     # config.REENTRY_PULLBACK (default $8); 0 = disabled (immediate re-entry).
     reentry_pullback = None
 
+    # Whether a STOP exit also arms the pullback cooldown. Default False: after a
+    # stop the market has ALREADY pulled back (that's why the stop hit), so
+    # requiring a further pullback before re-entering is usually wrong — either
+    # re-enter now (the dip is done) or let a trend flip take the other side. The
+    # cooldown then applies only to PROFIT exits (trail-lock / target), where price
+    # is near a high and waiting for a dip makes sense.
+    cooldown_after_stop = False
+
     # ATR-adaptive stop / trail (off by default). When use_atr is True the DOLLAR
     # trail is replaced by ATR-scaled levels (see mt5_client.atr). The dollar
     # BASKET_STOP still applies as an outer safety. atr_arm_mult = 0 -> ATR stop
@@ -144,9 +152,12 @@ class EMA200Trend(GridTrend):
         if ctx.pnl > self._peak_pnl:
             self._peak_pnl = ctx.pnl
 
-        # 1) Outer dollar safety stop (both modes) -> arm the cooldown.
+        # 1) Outer dollar safety stop (both modes). By default this does NOT arm
+        #    the cooldown: the market already pulled back to hit the stop, so
+        #    requiring a further pullback before re-entering would be wrong.
         if ctx.pnl <= stop:
-            self._arm_cooldown(held, ctx.mid)
+            if self.cooldown_after_stop:
+                self._arm_cooldown(held, ctx.mid)
             return Decision.close("stop")
 
         atr = ctx.atr(self.atr_period) if self.use_atr else None
