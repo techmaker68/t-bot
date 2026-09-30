@@ -51,15 +51,22 @@ class EMA200Trend(GridTrend):
 
     # Trailing profit-lock (account $, on the single open trade): arm once floating
     # profit first reaches `trail_start`, then close if it gives back
-    # `trail_giveback` from its peak. Set trail_start = None to disable.
-    trail_start = 1.5
-    trail_giveback = 0.5
+    # `trail_giveback` from its peak. None -> read config.TRAIL_START /
+    # config.TRAIL_GIVEBACK (dashboard-tunable). TRAIL_START = 0 disables the lock
+    # (ride to the trend flip / stop = "flip-only").
+    trail_start = None
+    trail_giveback = None
 
     # Optional fixed take-profit instead of the trail. Off by default.
     use_profit_target = False
 
     # Re-entry pullback cooldown, in price dollars (both directions). None reads
     # config.REENTRY_PULLBACK (default $8); 0 = disabled (immediate re-entry).
+    # Measured from the PROFIT-exit price (which sits near the recent high, since
+    # the trailing lock fires just below the peak): after a winning exit, wait for
+    # price to fall this far before re-buying the same side (buy the dip). A stop
+    # exit does not arm it by default (see cooldown_after_stop), so the "exit near
+    # a low" edge case is avoided.
     reentry_pullback = None
 
     # Whether a STOP exit also arms the pullback cooldown. Default False: after a
@@ -82,9 +89,8 @@ class EMA200Trend(GridTrend):
 
     def __init__(self, config):
         super().__init__(config)
-        if self.trail_start is not None and (
-                self.trail_start <= 0 or self.trail_giveback <= 0):
-            raise ValueError("trail_start and trail_giveback must be positive")
+        # trail_start / trail_giveback bounds are enforced by config validators
+        # (TRAIL_START >= 0, TRAIL_GIVEBACK > 0); nothing to validate here.
         self._reset_trade()
         # {"dir","ref"}: after a same-direction exit, hold that side out until price
         # pulls back REENTRY_PULLBACK from `ref`. None = no cooldown pending.
@@ -97,7 +103,8 @@ class EMA200Trend(GridTrend):
         self._armed = False
 
     def _arm_cooldown(self, direction, price):
-        """After a same-direction exit, require a pullback before re-entering."""
+        """After a PROFIT exit, hold the same side out until price pulls back
+        `reentry_pullback` from this exit price. price is the exit mid."""
         pb = self._p("reentry_pullback", "REENTRY_PULLBACK")
         self._reenter_gate = {"dir": direction, "ref": price} if pb else None
 
@@ -183,10 +190,12 @@ class EMA200Trend(GridTrend):
                 if ctx.pnl >= target:
                     self._arm_cooldown(held, ctx.mid)
                     return Decision.close("target")
-            if self.trail_start is not None:
-                if not self._armed and self._peak_pnl >= self.trail_start:
+            arm = self._p("trail_start", "TRAIL_START")
+            if arm:                                  # 0 / None -> trailing off (flip-only)
+                give = self._p("trail_giveback", "TRAIL_GIVEBACK")
+                if not self._armed and self._peak_pnl >= arm:
                     self._armed = True
-                if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
+                if self._armed and (self._peak_pnl - ctx.pnl) >= give:
                     self._arm_cooldown(held, ctx.mid)
                     return Decision.close("trail_lock")
 
@@ -204,6 +213,8 @@ class EMA200Trend(GridTrend):
         p = super().params()
         p["TREND_EMA_PERIOD"] = self._p("trend_ema_period", "TREND_EMA_PERIOD")
         p["REENTRY_PULLBACK"] = self._p("reentry_pullback", "REENTRY_PULLBACK")
-        p["PROFIT_TARGET"] = self.trail_start or 0    # shown as the trail arm level
+        p["TRAIL_START"] = self._p("trail_start", "TRAIL_START")
+        p["TRAIL_GIVEBACK"] = self._p("trail_giveback", "TRAIL_GIVEBACK")
+        p["PROFIT_TARGET"] = self._p("trail_start", "TRAIL_START") or 0   # trail arm level
         p.pop("GRID_STEP", None)                      # no grid
         return p

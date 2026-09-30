@@ -283,6 +283,10 @@ PAGE = """
         <small class="cfgdesc">EMA200 Trend strategy only: EMA length in candles. Trend is BULLISH while the last closed candle is above this EMA, BEARISH when a candle closes below it. 200 on M1 = the classic 200-EMA.</small></label>
       <label>Re-entry pullback ($) <input id="cfg_REENTRY_PULLBACK" type="number" step="0.5" min="0">
         <small class="cfgdesc">EMA200 Trend strategy only: after a same-direction exit, wait for price to pull back this many $ before re-opening the same side (buy the dip / sell the rip). A trend flip opens the opposite side immediately. 0 = re-enter immediately. Tuned ≈ $8 on gold.</small></label>
+      <label>Trail arm ($) <input id="cfg_TRAIL_START" type="number" step="0.5" min="0">
+        <small class="cfgdesc">EMA200 Trend strategy only: profit ($) that ARMS the trailing lock. After arming, the trade closes if profit gives back the amount below. 0 = no trailing (ride to the trend flip / stop). Tuned ≈ $2.5.</small></label>
+      <label>Trail give-back ($) <input id="cfg_TRAIL_GIVEBACK" type="number" step="0.1" min="0.1">
+        <small class="cfgdesc">EMA200 Trend strategy only: how much profit may fall from its peak (after arming) before the trailing lock closes the trade. Tuned ≈ $0.5.</small></label>
       <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
         <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
@@ -475,7 +479,7 @@ function updateManual(st){
   }
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
-  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
+  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','TRAIL_START','TRAIL_GIVEBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
 function toggleConfig(){
   const p=document.getElementById('cfgpanel');
   p.classList.toggle('open');
@@ -875,6 +879,8 @@ def api_status():
             "TREND_MA_PERIOD": _eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
             "TREND_EMA_PERIOD": _eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
             "REENTRY_PULLBACK": _eff.get("REENTRY_PULLBACK", config.REENTRY_PULLBACK),
+            "TRAIL_START": _eff.get("TRAIL_START", config.TRAIL_START),
+            "TRAIL_GIVEBACK": _eff.get("TRAIL_GIVEBACK", config.TRAIL_GIVEBACK),
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})

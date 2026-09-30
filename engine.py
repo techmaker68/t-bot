@@ -102,6 +102,8 @@ class TradingEngine:
             "TREND_MA_PERIOD": eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
             "TREND_EMA_PERIOD": eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
             "REENTRY_PULLBACK": eff.get("REENTRY_PULLBACK", config.REENTRY_PULLBACK),
+            "TRAIL_START": eff.get("TRAIL_START", config.TRAIL_START),
+            "TRAIL_GIVEBACK": eff.get("TRAIL_GIVEBACK", config.TRAIL_GIVEBACK),
             "TIMEFRAME": config.TIMEFRAME,
             "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS,

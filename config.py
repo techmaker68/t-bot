@@ -125,6 +125,14 @@ TREND_EMA_PERIOD = 200
 # strategy reads this.
 REENTRY_PULLBACK = 8.0
 
+# Trailing profit-lock for the EMA200 Trend strategy, in account dollars.
+# TRAIL_START = profit that ARMS the lock; TRAIL_GIVEBACK = how much it may give
+# back from the peak before it closes. Backtest-tuned to 2.5 / 0.5 on gold M5.
+# TRAIL_START = 0 disables the lock (ride to the trend flip / stop = "flip-only").
+# Only the EMA200 Trend strategy reads these.
+TRAIL_START = 2.5
+TRAIL_GIVEBACK = 0.5
+
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
@@ -190,6 +198,8 @@ _EDITABLE = {
     "TREND_MA_PERIOD":      (int,   lambda v: 2 <= v <= 1000,       False),
     "TREND_EMA_PERIOD":     (int,   lambda v: 2 <= v <= 2000,       False),
     "REENTRY_PULLBACK":     (float, lambda v: 0 <= v <= 200,        False),
+    "TRAIL_START":          (float, lambda v: 0 <= v <= 100,        False),
+    "TRAIL_GIVEBACK":       (float, lambda v: 0 < v <= 100,         False),
     "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
     "DRY_RUN":              (bool,  lambda v: True,                 False),
 }
