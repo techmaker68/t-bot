@@ -5,6 +5,10 @@ data/settings.json
 data/trades.json
 data/backups/
 
+# Data pulled from a running bot by pull.py (per-machine snapshots, never synced)
+data/pulls/
+data/server_pull/
+
 # Python bytecode / caches
 __pycache__/
 *.pyc

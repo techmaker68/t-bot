@@ -967,6 +967,74 @@ def api_trades():
     })
 
 
+@app.route("/api/export")
+def api_export():
+    """One-shot data export for the local pull.py tool. Bundles, as ONE JSON:
+      * the bot's REAL trades from MT5 deal history (magic-filtered) — the source
+        of truth, since trades.json has been unreliable,
+      * account snapshot, settings.json, trades.json, backups, and recent logs.
+    Read-only; protected by the same dashboard password. ?days=N (default 7)."""
+    import MetaTrader5 as mt5
+    import datetime as _dt
+    import os as _os
+    import glob as _glob
+    import json as _json
+
+    days = int(request.args.get("days", 7))
+    out = {"exported_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+           "magic": config.MAGIC, "days": days, "running": _is_running()}
+
+    # --- MT5 deal history (authoritative) ---
+    deals = []
+    err = None
+    try:
+        if not mt5.initialize():
+            err = f"mt5 initialize failed: {mt5.last_error()}"
+        else:
+            frm = _dt.datetime.now() - _dt.timedelta(days=days)
+            to = _dt.datetime.now() + _dt.timedelta(days=1)
+            TYPE = {mt5.DEAL_TYPE_BUY: "BUY", mt5.DEAL_TYPE_SELL: "SELL"}
+            ENTRY = {0: "IN", 1: "OUT", 2: "INOUT", 3: "OUT_BY"}
+            for d in (mt5.history_deals_get(frm, to) or []):
+                if d.magic != config.MAGIC:
+                    continue
+                deals.append({
+                    "time": _dt.datetime.utcfromtimestamp(d.time).strftime("%Y-%m-%d %H:%M:%S"),
+                    "ticket": d.ticket, "order": d.order, "position_id": d.position_id,
+                    "symbol": d.symbol, "type": TYPE.get(d.type, d.type),
+                    "entry": ENTRY.get(d.entry, d.entry), "volume": d.volume,
+                    "price": d.price, "profit": d.profit, "swap": d.swap,
+                    "commission": d.commission, "fee": getattr(d, "fee", 0.0),
+                    "comment": d.comment})
+            acc = mt5.account_info()
+            if acc is not None:
+                out["account"] = {"login": acc.login, "server": acc.server,
+                                  "balance": acc.balance, "equity": acc.equity,
+                                  "currency": acc.currency,
+                                  "is_demo": acc.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO}
+    except Exception as e:  # never let the export crash the dashboard
+        err = repr(e)
+    out["deals"] = deals
+    out["deals_error"] = err
+
+    # --- data files (best-effort) ---
+    def _read(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return _json.load(f)
+        except Exception as e:
+            return {"_error": repr(e)}
+
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    ddir = _os.path.join(here, "data")
+    out["settings"] = _read(_os.path.join(ddir, "settings.json"))
+    out["trades"] = _read(_os.path.join(ddir, "trades.json"))
+    out["backups"] = {_os.path.basename(p): _read(p)
+                      for p in sorted(_glob.glob(_os.path.join(ddir, "backups", "*.json")))}
+    out["logs"] = list(LOGS)
+    return jsonify(out)
+
+
 @app.route("/api/start", methods=["POST"])
 def api_start():
     global _engine, _thread

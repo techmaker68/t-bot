@@ -53,6 +53,21 @@ class EMA200Trend(GridTrend):
     # default (the trailing lock is the profit exit). If on, closes at +PROFIT_TARGET.
     use_profit_target = False
 
+    # ATR-adaptive stop / trail (off by default). When use_atr is True the
+    # DOLLAR trail above is replaced by levels scaled to current volatility (ATR,
+    # in PRICE units, over atr_period bars), so they widen in fast markets and
+    # tighten in calm ones:
+    #   * stop      = close if price runs `atr_stop_mult` x ATR against the entry
+    #   * trail arm = arm once price is `atr_arm_mult` x ATR in your favour
+    #   * give-back = close if it then retraces `atr_giveback_mult` x ATR from peak
+    # The dollar BASKET_STOP still applies as an outer safety in both modes.
+    # Set atr_arm_mult = 0 to ride to the trend flip (ATR stop only, no trail-lock).
+    use_atr = False
+    atr_period = 14
+    atr_stop_mult = 2.0
+    atr_arm_mult = 1.5
+    atr_giveback_mult = 1.0
+
     def __init__(self, config):
         super().__init__(config)
         if self.trail_start is not None and (
@@ -63,6 +78,7 @@ class EMA200Trend(GridTrend):
     def _reset_trade(self):
         self._ticket = None
         self._peak_pnl = None
+        self._peak_fav = 0.0        # peak favourable PRICE excursion (ATR mode)
         self._armed = False
 
     def _trend(self, ctx):
@@ -97,34 +113,50 @@ class EMA200Trend(GridTrend):
         if self._ticket != pos.ticket:          # new trade -> start tracking it
             self._ticket = pos.ticket
             self._peak_pnl = ctx.pnl
+            self._peak_fav = 0.0
             self._armed = False
         if ctx.pnl > self._peak_pnl:
             self._peak_pnl = ctx.pnl
 
-        # 1) Basket stop safety.
+        # 1) Outer dollar safety stop (applies in BOTH modes).
         if ctx.pnl <= stop:
             return Decision.close("stop")
 
-        # 2) Optional fixed take-profit (off by default).
-        if self.use_profit_target:
-            target = self._p("profit_target", "PROFIT_TARGET")
-            if ctx.pnl >= target:
-                return Decision.close("target")
+        atr = ctx.atr(self.atr_period) if self.use_atr else None
+        if atr and atr > 0:
+            # --- ATR-adaptive stop / trailing lock (in PRICE units) ---
+            entry = pos.price_open
+            fav = (ctx.bid - entry) if held == "BUY" else (entry - ctx.ask)
+            if fav > self._peak_fav:
+                self._peak_fav = fav
+            # ATR stop: price ran atr_stop_mult x ATR against the entry.
+            if fav <= -self.atr_stop_mult * atr:
+                return Decision.close("atr_stop")
+            # ATR trailing lock: arm at atr_arm_mult x ATR profit, exit on giveback.
+            if self.atr_arm_mult:
+                if not self._armed and self._peak_fav >= self.atr_arm_mult * atr:
+                    self._armed = True
+                if self._armed and (self._peak_fav - fav) >= self.atr_giveback_mult * atr:
+                    return Decision.close("atr_trail")
+        else:
+            # --- Fixed dollar take-profit / trailing lock ---
+            if self.use_profit_target:
+                target = self._p("profit_target", "PROFIT_TARGET")
+                if ctx.pnl >= target:
+                    return Decision.close("target")
+            if self.trail_start is not None:
+                if not self._armed and self._peak_pnl >= self.trail_start:
+                    self._armed = True
+                if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
+                    return Decision.close("trail_lock")
 
-        # 3) Trailing profit-lock: arm at trail_start, exit on giveback from peak.
-        if self.trail_start is not None:
-            if not self._armed and self._peak_pnl >= self.trail_start:
-                self._armed = True
-            if self._armed and (self._peak_pnl - ctx.pnl) >= self.trail_giveback:
-                return Decision.close("trail_lock")
-
-        # 4) Trend flip -> close (the opposite side opens next loop).
+        # Trend flip -> close (the opposite side opens next loop).
         trend = self._trend(ctx)
         if trend is not None and trend != held:
             return Decision.close("trend-flip")
 
         return Decision.hold(
-            f"riding {held} / pnl ${ctx.pnl:.2f} / peak ${self._peak_pnl:.2f}"
+            f"riding {held} / pnl ${ctx.pnl:.2f}"
             + (" [locked]" if self._armed else ""))
 
     def params(self):

@@ -100,6 +100,12 @@ class Context:
         v = fn(self.symbol, shift)
         return self.mid if v is None else v
 
+    def atr(self, period):
+        """Average True Range over `period` bars on config.TIMEFRAME (a volatility
+        gauge, in PRICE units). None if the data source can't provide it."""
+        fn = getattr(self._mt5c, "atr", None)
+        return fn(self.symbol, period) if fn else None
+
     def range_ratio(self, period):
         """Latest candle's high-low range / average range over the prior `period`
         bars. >1 = the latest candle is bigger than usual (a spike). None if the

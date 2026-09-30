@@ -54,6 +54,17 @@ class _SimMT5:
             return None
         return latest / avg
 
+    def atr(self, symbol, period):
+        # Average True Range over the `period` bars ending at bar i (no look-ahead).
+        if self.i < period:
+            return None
+        trs = []
+        for k in range(self.i - period + 1, self.i + 1):
+            h = self._bars[k]["high"]; l = self._bars[k]["low"]
+            pc = self._bars[k - 1]["close"]
+            trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        return sum(trs) / len(trs) if trs else None
+
     def efficiency_ratio(self, symbol, period):
         # Kaufman ER over the last `period` closes ending at bar i (no look-ahead).
         if self.i < period:

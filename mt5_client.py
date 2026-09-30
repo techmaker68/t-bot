@@ -120,6 +120,25 @@ def last_closed_close(symbol, shift=0):
     return float(rates[-1]["close"])
 
 
+def atr(symbol, period):
+    """Average True Range over the last `period` COMPLETED bars on config.TIMEFRAME.
+
+    True Range of a bar = max(high-low, |high-prev_close|, |low-prev_close|), so it
+    captures gaps too. ATR = the average of those — a volatility gauge in PRICE
+    units. Returns float or None if there isn't enough history.
+    """
+    tf = _TIMEFRAMES[config.TIMEFRAME]
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, period + 1)   # skip forming bar; need prev close
+    if rates is None or len(rates) < period + 1:
+        return None
+    trs = []
+    for k in range(1, len(rates)):
+        h = float(rates[k]["high"]); l = float(rates[k]["low"])
+        pc = float(rates[k - 1]["close"])
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+    return sum(trs) / len(trs) if trs else None
+
+
 def range_ratio(symbol, period):
     """Latest candle's high-low range divided by the average range of the prior
     `period` bars on config.TIMEFRAME. >1 means the current candle is unusually
