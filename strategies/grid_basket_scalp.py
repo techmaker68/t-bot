@@ -52,7 +52,7 @@ class GridBasketScalp(GridTrend):
     trend_ma_period = 6      # 6 x M5 = 30-min trend, cross-only -> fast flips
     grid_step = 0.5          # kept for reference; unused when stack_immediately
     max_trades = 6           # stack up to 6 legs (the clip showed ~5)
-    profit_target = 6.0      # close the WHOLE basket at +$2 combined
+    profit_target = 2.0      # close the WHOLE basket at +$2 combined
     basket_stop = -60.0      # SAFETY catastrophe cap (the clip runs none)
 
     # FIXED lot — no martingale. base_lot None -> engine's config.LOT (0.01);
