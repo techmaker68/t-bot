@@ -79,6 +79,7 @@ def fleet_status():
     def one(it):
         s = _call(it["port"], "/api/status", timeout=4)
         st = s.get("status", {}) if "_error" not in s else {}
+        stats = st.get("stats") or {}
         return {
             "name": it["name"], "port": it["port"],
             "online": "_error" not in s,
@@ -94,16 +95,24 @@ def fleet_status():
             "basket_count": st.get("basket_count"),
             "basket_pnl": st.get("basket_pnl"),
             "basket_direction": st.get("basket_direction"),
+            "net_pnl": stats.get("total_pnl"),       # realized P&L from closed baskets
+            "trend": st.get("trend"),                # current signal: BUY / SELL / FLAT
             "trend_override": st.get("trend_override"),
             "last_action": st.get("last_action"),
         }
 
     rows = list(ThreadPoolExecutor(max_workers=8).map(one, insts)) if insts else []
     tot_pnl = sum(r["basket_pnl"] for r in rows if isinstance(r.get("basket_pnl"), (int, float)))
+    tot_net = sum(r["net_pnl"] for r in rows if isinstance(r.get("net_pnl"), (int, float)))
     tot_eq = sum(r["equity"] for r in rows if isinstance(r.get("equity"), (int, float)))
     n_run = sum(1 for r in rows if r.get("running"))
+    # Fleet trend: the common signal across RUNNING instances (same symbol/strategy
+    # -> they agree). "MIXED" if they disagree, "—" if none running.
+    trends = {r.get("trend") for r in rows if r.get("running") and r.get("trend") in ("BUY", "SELL")}
+    fleet_trend = (trends.pop() if len(trends) == 1 else ("MIXED" if trends else None))
     return jsonify({"instances": rows, "total_pnl": round(tot_pnl, 2),
-                    "total_equity": round(tot_eq, 2),
+                    "total_net": round(tot_net, 2),
+                    "total_equity": round(tot_eq, 2), "fleet_trend": fleet_trend,
                     "running": n_run, "count": len(rows)})
 
 
@@ -185,9 +194,15 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 </style></head><body><div class=wrap>
   <h1>XAU Bot — Fleet Overview</h1>
 
+  <div class="panel" style="text-align:center; padding:20px">
+    <div class="lbl">Current trend</div>
+    <div id="fleettrend" style="font-size:46px; font-weight:800; letter-spacing:.06em; margin-top:4px">—</div>
+  </div>
+
   <div class="panel">
     <div class="totrow">
-      <div><div class="lbl">Total basket P&amp;L</div><div class="tot" id="totpnl">—</div></div>
+      <div><div class="lbl">Total net P&amp;L</div><div class="tot" id="totnet">—</div></div>
+      <div><div class="lbl">Open basket P&amp;L</div><div class="tot" id="totpnl">—</div></div>
       <div><div class="lbl">Total equity</div><div class="tot" id="toteq">—</div></div>
       <div><div class="lbl">Running</div><div class="tot" id="totrun">—</div></div>
     </div>
@@ -224,10 +239,10 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
     <table>
       <thead><tr>
         <th>Instance</th><th>Account</th><th>Symbol</th><th>Strategy</th>
-        <th>State</th><th>Open</th><th>Side</th><th>Basket P&amp;L</th>
+        <th>State</th><th>Open</th><th>Side</th><th>Net P&amp;L</th><th>Basket P&amp;L</th>
         <th>Equity</th><th>Last action</th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan=10 class=m>loading…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan=11 class=m>loading…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -237,11 +252,19 @@ function money(x){ if(x===null||x===undefined) return '—';
 function esc(x){ return (x==null?'':String(x)).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 async function refresh(){
   let d; try{ d=await (await fetch('/api/fleet/status')).json(); }catch(e){ return; }
+  // Prominent fleet trend banner: BUY green, SELL red, else muted.
+  const tb = document.getElementById('fleettrend');
+  const ft = d.fleet_trend;
+  if(ft==='BUY'){ tb.textContent='▲ BUY'; tb.style.color='var(--green)'; }
+  else if(ft==='SELL'){ tb.textContent='▼ SELL'; tb.style.color='var(--red)'; }
+  else if(ft==='MIXED'){ tb.textContent='MIXED'; tb.style.color='var(--amber)'; }
+  else { tb.textContent='— (none running)'; tb.style.color='var(--muted)'; }
+  document.getElementById('totnet').innerHTML = money(d.total_net);
   document.getElementById('totpnl').innerHTML = money(d.total_pnl);
   document.getElementById('toteq').textContent = (d.total_equity||0).toFixed(2);
   document.getElementById('totrun').textContent = d.running + ' / ' + d.count;
   const rows = d.instances.map(r=>{
-    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=9 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
+    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=10 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
     let state = r.running ? (r.paused ? '<span class="pill a" style="border-color:var(--amber)">PAUSED</span>'
                                       : '<span class="pill g" style="border-color:var(--green)">RUNNING</span>')
                           : '<span class="pill m" style="border-color:var(--muted)">STOPPED</span>';
@@ -256,12 +279,13 @@ async function refresh(){
       + '<td>'+state+ov+'</td>'
       + '<td>'+(r.basket_count??'—')+'</td>'
       + '<td>'+side+'</td>'
+      + '<td><b>'+money(r.net_pnl)+'</b></td>'
       + '<td>'+money(r.basket_pnl)+'</td>'
       + '<td>'+(r.equity!=null?Number(r.equity).toFixed(2):'—')+'</td>'
       + '<td class=m>'+esc(r.last_action||'')+'</td>'
       + '</tr>';
   });
-  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=10 class=m>no instances in instances.json</td></tr>';
+  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=11 class=m>no instances in instances.json</td></tr>';
 }
 async function fleet(action, confirmMsg){
   if(confirmMsg && !confirm(confirmMsg)) return;
