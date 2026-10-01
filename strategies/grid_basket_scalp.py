@@ -52,7 +52,7 @@ class GridBasketScalp(GridTrend):
     trend_ma_period = 6      # 6 x M5 = 30-min trend, cross-only -> fast flips
     grid_step = 0.5          # kept for reference; unused when stack_immediately
     max_trades = 6           # stack up to 6 legs (the clip showed ~5)
-    profit_target = 2.0      # close the WHOLE basket at +$2 combined
+    profit_target = 6.0      # close the WHOLE basket at +$2 combined
     basket_stop = -60.0      # SAFETY catastrophe cap (the clip runs none)
 
     # FIXED lot — no martingale. base_lot None -> engine's config.LOT (0.01);
@@ -75,6 +75,17 @@ class GridBasketScalp(GridTrend):
     # so the next burst waits this long instead of re-firing instantly.
     new_basket_delay = 6.0
 
+    # TREND CONFIRMATION before the first order of a basket: the trend direction
+    # must read the SAME for this many consecutive checks (~1s each) before a new
+    # basket opens. Stops START (or a re-open) from firing the burst on a single
+    # tick — it "makes sure" the trend is real first. 1 = open immediately.
+    confirm_checks = 3
+
+    def __init__(self, config):
+        super().__init__(config)
+        self._confirm_dir = None     # direction currently being confirmed
+        self._confirm_n = 0          # consecutive checks that agreed so far
+
     def evaluate(self, ctx):
         """Burst-stack version of the grid: open the batch in the trend direction,
         then close the WHOLE basket ONLY on +profit_target or basket_stop.
@@ -96,15 +107,30 @@ class GridBasketScalp(GridTrend):
         if ctx.count and ctx.pnl <= stop:
             return Decision.close("stop")
 
-        # 2) Flat -> open the first leg in the trend direction.
+        # 2) Flat -> confirm the trend is steady, THEN open the first leg.
         if ctx.count == 0:
             direction = self.signal(ctx)
             if direction is None:
-                return Decision.hold("no confirmed trend")
+                self._confirm_dir = None
+                self._confirm_n = 0
+                return Decision.hold("waiting for a trend")
+            # Count consecutive checks that agree; reset if the trend flips.
+            if self._confirm_dir == direction:
+                self._confirm_n += 1
+            else:
+                self._confirm_dir = direction
+                self._confirm_n = 1
+            need = max(1, int(getattr(self, "confirm_checks", 1) or 1))
+            if self._confirm_n < need:
+                return Decision.hold(
+                    f"confirming {direction} trend {self._confirm_n}/{need}")
             return Decision.open(direction, self.lot_for(1))
 
-        # 3) Basket open -> keep it (no trend-flip close). Top up any legs that a
-        #    burst under-filled; otherwise just hold until target / stop.
+        # 3) Basket open -> clear the confirmation (the next flat period re-confirms),
+        #    keep the basket (no trend-flip close). Top up any legs a burst
+        #    under-filled; otherwise just hold until target / stop.
+        self._confirm_dir = None
+        self._confirm_n = 0
         direction = ctx.direction
         if ctx.count < max_trades:
             return Decision.add(direction, self.lot_for(ctx.count + 1))

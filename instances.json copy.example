@@ -1,0 +1,23 @@
+{
+  "overview_port": 4999,
+  "instances": [
+    {
+      "name": "acc1",
+      "terminal_path": "C:\\MT5\\acc1\\terminal64.exe",
+      "port": 5000,
+      "magic": 9232601
+    },
+    {
+      "name": "acc2",
+      "terminal_path": "C:\\MT5\\acc2\\terminal64.exe",
+      "port": 5001,
+      "magic": 9232602
+    },
+    {
+      "name": "acc3",
+      "terminal_path": "C:\\MT5\\acc3\\terminal64.exe",
+      "port": 5002,
+      "magic": 9232603
+    }
+  ]
+}

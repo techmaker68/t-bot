@@ -14,7 +14,14 @@ import json
 import shutil
 import threading
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+# Per-instance data dir comes from config (keyed off BOT_INSTANCE). Falls back
+# to the local data/ folder if config can't be imported for any reason, so this
+# module stays usable standalone.
+try:
+    import config as _config
+    DATA_DIR = _config.DATA_DIR
+except Exception:
+    DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 TRADES_FILE = os.path.join(DATA_DIR, "trades.json")
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 

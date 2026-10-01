@@ -9,6 +9,11 @@ data/backups/
 data/pulls/
 data/server_pull/
 
+# Multi-instance: real instance config (holds machine-specific terminal paths)
+# and each instance's own data dir. The committed template is instances.json.example.
+instances.json
+data/*/
+
 # Python bytecode / caches
 __pycache__/
 *.pyc

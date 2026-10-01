@@ -20,9 +20,17 @@ _TIMEFRAMES = {
 
 
 def connect():
-    """Attach to the already-running MT5 terminal. Returns account info or exits."""
-    if not mt5.initialize():
-        raise SystemExit(f"MT5 initialize() failed: {mt5.last_error()}. "
+    """Attach to the MT5 terminal. Returns account info or exits.
+
+    If config.TERMINAL_PATH is set (multi-instance: one terminal per account),
+    we attach to THAT specific terminal so each bot instance drives its own
+    account. Empty -> attach to whatever terminal is already running (the normal
+    single-instance behaviour)."""
+    path = getattr(config, "TERMINAL_PATH", "") or ""
+    ok = mt5.initialize(path=path) if path else mt5.initialize()
+    if not ok:
+        where = f" (terminal: {path})" if path else ""
+        raise SystemExit(f"MT5 initialize() failed: {mt5.last_error()}.{where} "
                          f"Is the MetaTrader 5 terminal open and logged in?")
 
     acc = mt5.account_info()

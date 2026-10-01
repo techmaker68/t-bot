@@ -1274,6 +1274,9 @@ if __name__ == "__main__":
     port = int(getattr(config, "DASHBOARD_PORT", 5000))
     pw = (getattr(config, "DASHBOARD_PASSWORD", "") or "").strip()
     where = "127.0.0.1" if host in ("127.0.0.1", "localhost") else host
+    _inst = getattr(config, "INSTANCE", "") or "(default)"
+    _term = getattr(config, "TERMINAL_PATH", "") or "(running terminal)"
+    print(f"Instance '{_inst}'  terminal: {_term}")
     print(f"Dashboard at http://{where}:{port}  (Ctrl-C to quit the server)")
     if host not in ("127.0.0.1", "localhost") and not pw:
         print("WARNING: bound to the network with NO password set. "

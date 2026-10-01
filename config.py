@@ -179,8 +179,36 @@ DASHBOARD_PASSWORD = "tradebot666"
 import os as _os
 import json as _json
 
-_SETTINGS_FILE = _os.path.join(
-    _os.path.dirname(_os.path.abspath(__file__)), "data", "settings.json")
+# ─────────────────────────────────────────────────────────────────────────────
+# MULTI-INSTANCE SUPPORT
+# Run several bots (one per MT5 terminal / account) on one machine. Each instance
+# is launched with env vars (see run_instances.py). When BOT_INSTANCE is unset
+# everything below falls back to the original single-instance behaviour, so any
+# existing setup is unchanged.
+#   BOT_INSTANCE      a short name, e.g. "acc1" -> data/acc1/ holds its state
+#   BOT_TERMINAL_PATH full path to that account's terminal64.exe ("" = attach to
+#                     whatever terminal is already running — single-instance)
+#   BOT_PORT          dashboard port for this instance (default DASHBOARD_PORT)
+#   BOT_HOST          dashboard bind host (default DASHBOARD_HOST)
+#   BOT_MAGIC         override the MAGIC id (optional; accounts differ anyway)
+# ─────────────────────────────────────────────────────────────────────────────
+INSTANCE = _os.environ.get("BOT_INSTANCE", "").strip()
+TERMINAL_PATH = _os.environ.get("BOT_TERMINAL_PATH", "").strip()
+# Port for the fleet OVERVIEW page (overview.py) that aggregates + controls all
+# instances. Separate from the per-instance dashboard ports.
+OVERVIEW_PORT = int(_os.environ.get("BOT_OVERVIEW_PORT", "4999"))
+if _os.environ.get("BOT_PORT"):
+    DASHBOARD_PORT = int(_os.environ["BOT_PORT"])
+if _os.environ.get("BOT_HOST"):
+    DASHBOARD_HOST = _os.environ["BOT_HOST"].strip()
+if _os.environ.get("BOT_MAGIC"):
+    MAGIC = int(_os.environ["BOT_MAGIC"])
+
+# Per-instance data dir (settings/trades/backups) so instances never clobber
+# each other. No BOT_INSTANCE -> the original data/ folder.
+_BASE_DATA = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "data")
+DATA_DIR = _os.path.join(_BASE_DATA, INSTANCE) if INSTANCE else _BASE_DATA
+_SETTINGS_FILE = _os.path.join(DATA_DIR, "settings.json")
 
 # key -> (caster, validator, needs_engine_restart)
 # needs_engine_restart: STRATEGY/SYMBOL only take effect on the next engine

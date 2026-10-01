@@ -245,7 +245,9 @@ def fetch_bars(symbol, timeframe, count):
     tfmap = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15}
     if timeframe not in tfmap:
         raise ValueError(f"unsupported timeframe: {timeframe}")
-    if not mt5.initialize():
+    _path = getattr(config, "TERMINAL_PATH", "") or ""
+    _ok = mt5.initialize(path=_path) if _path else mt5.initialize()
+    if not _ok:
         raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()} "
                            "(is the terminal open and logged in?)")
     name = symbol

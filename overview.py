@@ -1,0 +1,296 @@
+"""
+overview.py — FLEET overview + master controls for all bot instances.
+
+Each instance (dashboard.py) is a separate process on its own port. This page
+polls every instance's /api/status to show a combined view, and its buttons
+FAN OUT to every instance so you can START / KILL / PAUSE / set trend / set
+range / close / buy / sell across the whole fleet at once.
+
+It reads instances.json (same file run_instances.py uses) to know the ports, and
+authenticates to each instance with config.DASHBOARD_PASSWORD. Run it alongside
+the instances (run_instances.py starts it automatically), or on its own:
+
+    python overview.py        # serves on config.OVERVIEW_PORT (default 4999)
+
+Per-instance dashboards still work independently; this is an extra control layer.
+"""
+
+import os
+import json
+import base64
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+from flask import Flask, Response, request, jsonify
+
+import config
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INSTANCES_FILE = os.path.join(HERE, "instances.json")
+
+app = Flask(__name__)
+
+
+@app.before_request
+def _require_password():
+    pw = (getattr(config, "DASHBOARD_PASSWORD", "") or "").strip()
+    if not pw:
+        return
+    auth = request.authorization
+    if auth is None or (auth.password or "") != pw:
+        return Response("Authentication required.", 401,
+                        {"WWW-Authenticate": 'Basic realm="XAU Fleet Overview"'})
+
+
+def _instances():
+    try:
+        with open(INSTANCES_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    insts = data.get("instances", data if isinstance(data, list) else [])
+    return [it for it in insts if it.get("name") and it.get("port")]
+
+
+def _auth_header():
+    pw = (getattr(config, "DASHBOARD_PASSWORD", "") or "").strip()
+    if not pw:
+        return {}
+    token = base64.b64encode(f"x:{pw}".encode()).decode()
+    return {"Authorization": "Basic " + token}
+
+
+def _call(port, path, method="GET", timeout=4):
+    url = f"http://127.0.0.1:{port}{path}"
+    req = urllib.request.Request(url, method=method, headers=_auth_header())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read().decode()
+        return json.loads(body) if body else {}
+    except Exception as e:                       # offline / timeout / 4xx
+        return {"_error": str(e)}
+
+
+# -- aggregate status --------------------------------------------------------
+@app.route("/api/fleet/status")
+def fleet_status():
+    insts = _instances()
+
+    def one(it):
+        s = _call(it["port"], "/api/status", timeout=4)
+        st = s.get("status", {}) if "_error" not in s else {}
+        return {
+            "name": it["name"], "port": it["port"],
+            "online": "_error" not in s,
+            "error": s.get("_error"),
+            "running": st.get("running"),
+            "paused": st.get("paused"),
+            "account": st.get("account"),
+            "is_demo": st.get("is_demo"),
+            "symbol": st.get("symbol"),
+            "strategy": (st.get("strategy") or {}).get("name"),
+            "balance": st.get("balance"),
+            "equity": st.get("equity"),
+            "basket_count": st.get("basket_count"),
+            "basket_pnl": st.get("basket_pnl"),
+            "basket_direction": st.get("basket_direction"),
+            "trend_override": st.get("trend_override"),
+            "last_action": st.get("last_action"),
+        }
+
+    rows = list(ThreadPoolExecutor(max_workers=8).map(one, insts)) if insts else []
+    tot_pnl = sum(r["basket_pnl"] for r in rows if isinstance(r.get("basket_pnl"), (int, float)))
+    tot_eq = sum(r["equity"] for r in rows if isinstance(r.get("equity"), (int, float)))
+    n_run = sum(1 for r in rows if r.get("running"))
+    return jsonify({"instances": rows, "total_pnl": round(tot_pnl, 2),
+                    "total_equity": round(tot_eq, 2),
+                    "running": n_run, "count": len(rows)})
+
+
+# -- fan-out actions ---------------------------------------------------------
+_ACTIONS = {
+    "start": ("/api/start", "POST"),
+    "stop": ("/api/stop", "POST"),
+    "close": ("/api/close", "POST"),
+    "pause_on": ("/api/pause/on", "POST"),
+    "pause_off": ("/api/pause/off", "POST"),
+    "buy": ("/api/order/buy", "POST"),
+    "sell": ("/api/order/sell", "POST"),
+    "trend_auto": ("/api/trend/auto", "POST"),
+    "trend_buy": ("/api/trend/buy", "POST"),
+    "trend_sell": ("/api/trend/sell", "POST"),
+    "range_clear": ("/api/range/clear", "POST"),
+}
+
+
+@app.route("/api/fleet/<action>", methods=["POST"])
+def fleet_action(action):
+    if action == "range":
+        lo = request.values.get("low", "")
+        hi = request.values.get("high", "")
+        if lo == "" or hi == "":
+            return jsonify({"ok": False, "msg": "need low and high"})
+        path = f"/api/range?low={lo}&high={hi}"
+        method = "POST"
+    else:
+        spec = _ACTIONS.get(action)
+        if spec is None:
+            return jsonify({"ok": False, "msg": f"unknown action {action!r}"})
+        path, method = spec
+
+    insts = _instances()
+
+    def one(it):
+        r = _call(it["port"], path, method=method, timeout=8)
+        return it["name"], ("ok" if "_error" not in r and r.get("ok", True)
+                            else (r.get("_error") or r.get("msg") or "failed"))
+
+    results = dict(ThreadPoolExecutor(max_workers=8).map(one, insts)) if insts else {}
+    return jsonify({"ok": True, "action": action, "results": results})
+
+
+PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Fleet Overview</title>
+<style>
+  :root { --bg:#0e1116; --panel:#171b22; --line:#262c36; --txt:#e6e9ef;
+          --muted:#8b93a1; --green:#3fb950; --red:#f85149; --blue:#58a6ff;
+          --amber:#d29922; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; }
+  .wrap { max-width:1200px; margin:0 auto; padding:16px; }
+  h1 { font-size:16px; letter-spacing:.08em; color:var(--muted); font-weight:600;
+       text-transform:uppercase; margin:0 0 12px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px;
+           padding:14px 16px; margin-bottom:14px; }
+  .totrow { display:flex; gap:28px; flex-wrap:wrap; align-items:baseline; }
+  .tot { font-size:26px; font-weight:700; }
+  .lbl { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
+  .g{color:var(--green)} .r{color:var(--red)} .b{color:var(--blue)} .a{color:var(--amber)} .m{color:var(--muted)}
+  .pill{ padding:1px 8px; border-radius:10px; font-size:10px; font-weight:700; border:1px solid; }
+  .btnrow{ display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  button{ background:transparent; color:var(--txt); border:1px solid var(--line);
+          border-radius:8px; padding:9px 14px; font-family:inherit; font-size:12px;
+          font-weight:600; cursor:pointer; }
+  button:hover{ border-color:var(--muted); }
+  .big{ padding:12px 18px; font-size:13px; }
+  #startall{ border-color:var(--green); color:var(--green); }
+  #killall{ border-color:var(--red); color:#fff; background:#5c1a1a; }
+  input{ background:#0e1116; color:var(--txt); border:1px solid var(--line);
+         border-radius:6px; padding:8px; width:90px; font-family:inherit; }
+  .sub{ color:var(--muted); font-size:11px; margin:2px 0 8px; }
+</style></head><body><div class=wrap>
+  <h1>XAU Bot — Fleet Overview</h1>
+
+  <div class="panel">
+    <div class="totrow">
+      <div><div class="lbl">Total basket P&amp;L</div><div class="tot" id="totpnl">—</div></div>
+      <div><div class="lbl">Total equity</div><div class="tot" id="toteq">—</div></div>
+      <div><div class="lbl">Running</div><div class="tot" id="totrun">—</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="lbl">Master controls — apply to ALL instances</div>
+    <div class="btnrow">
+      <button id="startall" class="big" onclick="fleet('start','Start ALL instances?')">▶ START ALL</button>
+      <button id="killall" class="big" onclick="fleet('stop','KILL ALL — stop every instance and CLOSE ALL trades?')">■ KILL ALL (stop &amp; close)</button>
+      <button class="big" onclick="fleet('pause_on','Pause ALL (no new orders)?')">⏸ PAUSE ALL</button>
+      <button class="big" onclick="fleet('pause_off','Resume ALL?')">▶ RESUME ALL</button>
+    </div>
+    <div class="sub" style="margin-top:12px">Manual — all instances</div>
+    <div class="btnrow">
+      <button onclick="fleet('trend_auto')">TREND: AUTO</button>
+      <button class="g" onclick="fleet('trend_buy')">TREND: BUY</button>
+      <button class="r" onclick="fleet('trend_sell')">TREND: SELL</button>
+      <button class="g" onclick="fleet('buy','Open a BUY on EVERY instance now?')">▲ BUY ALL</button>
+      <button class="r" onclick="fleet('sell','Open a SELL on EVERY instance now?')">▼ SELL ALL</button>
+      <button class="a" onclick="fleet('close','Close the basket on EVERY instance now?')">✕ CLOSE BASKET ALL</button>
+    </div>
+    <div class="btnrow" style="margin-top:8px; align-items:center">
+      <span class="m">Price range (all):</span>
+      <input id="rlow" placeholder="low">
+      <input id="rhigh" placeholder="high">
+      <button onclick="applyRangeAll()">Apply</button>
+      <button onclick="fleet('range_clear')">Clear (auto)</button>
+    </div>
+    <div class="sub" id="actnote"></div>
+  </div>
+
+  <div class="panel">
+    <table>
+      <thead><tr>
+        <th>Instance</th><th>Account</th><th>Symbol</th><th>Strategy</th>
+        <th>State</th><th>Open</th><th>Side</th><th>Basket P&amp;L</th>
+        <th>Equity</th><th>Last action</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan=10 class=m>loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+<script>
+function money(x){ if(x===null||x===undefined) return '—';
+  const n=Number(x); const c=n>=0?'g':'r'; return '<span class="'+c+'">'+(n>=0?'+':'')+n.toFixed(2)+'</span>'; }
+function esc(x){ return (x==null?'':String(x)).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+async function refresh(){
+  let d; try{ d=await (await fetch('/api/fleet/status')).json(); }catch(e){ return; }
+  document.getElementById('totpnl').innerHTML = money(d.total_pnl);
+  document.getElementById('toteq').textContent = (d.total_equity||0).toFixed(2);
+  document.getElementById('totrun').textContent = d.running + ' / ' + d.count;
+  const rows = d.instances.map(r=>{
+    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=9 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
+    let state = r.running ? (r.paused ? '<span class="pill a" style="border-color:var(--amber)">PAUSED</span>'
+                                      : '<span class="pill g" style="border-color:var(--green)">RUNNING</span>')
+                          : '<span class="pill m" style="border-color:var(--muted)">STOPPED</span>';
+    const dem = r.is_demo===false ? ' <span class=r>REAL</span>' : ' <span class=m>demo</span>';
+    const side = r.basket_direction ? (r.basket_direction==='BUY'?'<span class=g>BUY</span>':'<span class=r>SELL</span>') : '—';
+    const ov = r.trend_override ? ' <span class=a>('+esc(r.trend_override)+')</span>' : '';
+    return '<tr>'
+      + '<td><b>'+esc(r.name)+'</b> <span class=m>:'+r.port+'</span></td>'
+      + '<td>'+(r.account?('#'+r.account):'—')+dem+'</td>'
+      + '<td>'+esc(r.symbol||'—')+'</td>'
+      + '<td class=m>'+esc(r.strategy||'—')+'</td>'
+      + '<td>'+state+ov+'</td>'
+      + '<td>'+(r.basket_count??'—')+'</td>'
+      + '<td>'+side+'</td>'
+      + '<td>'+money(r.basket_pnl)+'</td>'
+      + '<td>'+(r.equity!=null?Number(r.equity).toFixed(2):'—')+'</td>'
+      + '<td class=m>'+esc(r.last_action||'')+'</td>'
+      + '</tr>';
+  });
+  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=10 class=m>no instances in instances.json</td></tr>';
+}
+async function fleet(action, confirmMsg){
+  if(confirmMsg && !confirm(confirmMsg)) return;
+  const r = await (await fetch('/api/fleet/'+action,{method:'POST'})).json();
+  note(action, r.results);
+  refresh();
+}
+async function applyRangeAll(){
+  const lo=document.getElementById('rlow').value, hi=document.getElementById('rhigh').value;
+  if(lo===''||hi===''){ alert('Enter both low and high.'); return; }
+  const r = await (await fetch('/api/fleet/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi),{method:'POST'})).json();
+  note('range', r.results); refresh();
+}
+function note(action, results){
+  const parts = Object.entries(results||{}).map(([k,v])=>k+': '+v);
+  document.getElementById('actnote').textContent = action+' → '+(parts.join('   ')||'no instances');
+}
+refresh(); setInterval(refresh, 2000);
+</script></body></html>"""
+
+
+@app.route("/")
+def index():
+    return Response(PAGE, mimetype="text/html")
+
+
+if __name__ == "__main__":
+    host = getattr(config, "DASHBOARD_HOST", "127.0.0.1")
+    port = int(getattr(config, "OVERVIEW_PORT", 4999))
+    where = "127.0.0.1" if host in ("127.0.0.1", "localhost") else host
+    print(f"Fleet overview at http://{where}:{port}  (Ctrl-C to quit)")
+    app.run(host=host, port=port, debug=False, threaded=True)
