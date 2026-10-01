@@ -246,7 +246,8 @@ PAGE = """
       <button class="fbtn" id="mbuy"  style="border-color:var(--green);color:var(--green)" onclick="manualOrder('buy')">▲ BUY</button>
       <button class="fbtn" id="msell" style="border-color:var(--red);color:var(--red)" onclick="manualOrder('sell')">▼ SELL</button>
       <button class="fbtn" id="mclose" style="border-color:var(--amber);color:var(--amber)" onclick="closeBasket()">✕ CLOSE BASKET</button>
-      <span class="m" style="margin-left:6px">manual orders ignore the price range</span>
+      <button class="fbtn" id="mpause" onclick="pauseToggle()">⏸ PAUSE</button>
+      <span id="pausecur" class="m" style="margin-left:6px">manual orders ignore the price range</span>
     </div>
   </div>
 </div>
@@ -455,6 +456,7 @@ function closeBasket(){
   if(confirm('Close the current basket now? (engine keeps running)'))
     post('/api/close');
 }
+function pauseToggle(){ post('/api/pause/toggle'); }
 let rangeFocused=false;   // don't overwrite the inputs while the user types
 ['rlow','rhigh'].forEach(id=>{
   document.addEventListener('focusin', e=>{ if(e.target.id===id) rangeFocused=true; });
@@ -477,6 +479,15 @@ function updateManual(st){
     document.getElementById('rlow').value = pr[0];
     document.getElementById('rhigh').value = pr[1];
   }
+  const paused = !!st.paused;
+  const pb = document.getElementById('mpause');
+  pb.textContent = paused ? '▶ RESUME' : '⏸ PAUSE';
+  pb.className = 'fbtn' + (paused ? ' active' : '');
+  pb.style.borderColor = paused ? 'var(--green)' : 'var(--amber)';
+  pb.style.color = paused ? 'var(--green)' : 'var(--amber)';
+  document.getElementById('pausecur').textContent =
+     paused ? 'PAUSED — no new orders (open basket still managed)'
+            : 'manual orders ignore the price range';
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
   'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','TRAIL_START','TRAIL_GIVEBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
@@ -1114,6 +1125,25 @@ def api_range_clear():
         eng.set_price_range(None, None)
         _log_sink("[UI] Manual price range cleared (auto).")
     return jsonify({"ok": True})
+
+
+@app.route("/api/pause/<mode>", methods=["POST"])
+def api_pause(mode):
+    """Pause/resume opening NEW orders. mode = on|off|toggle. While paused the
+    engine keeps managing and closing any OPEN basket (target/stop still fire) but
+    opens no new basket or grid leg."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        m = mode.lower()
+        if m == "toggle":
+            new = not eng._read_paused()
+        else:
+            new = (m == "on")
+        eng.set_paused(new)
+        _log_sink(f"[UI] {'PAUSED — no new orders' if new else 'RESUMED — opening new orders'}.")
+    return jsonify({"ok": True, "paused": new})
 
 
 @app.route("/api/order/<side>", methods=["POST"])

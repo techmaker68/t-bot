@@ -56,6 +56,7 @@ class TradingEngine:
         self._ctl_lock = threading.Lock()
         self._trend_override = None     # None = auto | 'BUY' | 'SELL'
         self._price_range = None        # None = auto | (low, high) entry band
+        self._paused = False            # True = don't open NEW orders; manage/close existing
         self._commands = []             # queued ('open','BUY'/'SELL') / ('close',)
 
         # Live snapshot the UI polls. Updated every loop.
@@ -80,6 +81,7 @@ class TradingEngine:
             "last_action": "idle",
             "trend_override": None,       # None = auto (manual trend from UI)
             "price_range": None,          # None = auto (manual entry band from UI)
+            "paused": False,              # True = not opening new orders (UI PAUSE)
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -143,6 +145,17 @@ class TradingEngine:
         with self._ctl_lock:
             self._commands.append((kind, d))
 
+    def set_paused(self, value):
+        """Pause/resume opening NEW orders. While paused the engine keeps managing
+        and closing any OPEN basket (target/stop still fire), but opens no new
+        basket or grid leg. Does not touch existing positions."""
+        with self._ctl_lock:
+            self._paused = bool(value)
+
+    def _read_paused(self):
+        with self._ctl_lock:
+            return self._paused
+
     def _read_trend_override(self):
         with self._ctl_lock:
             return self._trend_override
@@ -156,8 +169,13 @@ class TradingEngine:
             return self._commands.pop(0) if self._commands else None
 
     def _new_basket_wait(self):
-        """Seconds still to wait before a NEW basket may open (0 = clear now)."""
-        delay = getattr(config, "NEW_BASKET_DELAY_SEC", 0) or 0
+        """Seconds still to wait before a NEW basket may open (0 = clear now).
+
+        A strategy may set `new_basket_delay` to override the global
+        config.NEW_BASKET_DELAY_SEC for itself only (others are unaffected)."""
+        delay = getattr(self.strategy, "new_basket_delay", None)
+        if delay is None:
+            delay = getattr(config, "NEW_BASKET_DELAY_SEC", 0) or 0
         if delay <= 0 or self._basket_closed_at is None:
             return 0.0
         remaining = delay - (time.time() - self._basket_closed_at)
@@ -331,6 +349,7 @@ class TradingEngine:
 
         trend_override = self._read_trend_override()
         price_range = self._read_price_range()
+        paused = self._read_paused()
 
         # Build the context (with banked profit + spacing anchor) and decide.
         ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
@@ -357,6 +376,7 @@ class TradingEngine:
             "trend": signal if signal else "FLAT",
             "trend_override": trend_override,
             "price_range": list(price_range) if price_range else None,
+            "paused": paused,
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables
         })
@@ -368,6 +388,13 @@ class TradingEngine:
         if (not self._history_ready
                 and decision.kind in (Decision.OPEN, Decision.ADD)):
             self.status["last_action"] = "waiting for deal reconciliation"
+            return
+        # PAUSE: don't open NEW orders (new basket or grid leg). Exits (CLOSE /
+        # CLOSE_ONE) and HOLD still run, so an open basket rides to target/stop.
+        if paused and decision.kind in (Decision.OPEN, Decision.ADD):
+            self.status["last_action"] = (
+                "paused — holding, no new orders" if positions
+                else "paused — no new baskets")
             return
         if decision.kind == Decision.CLOSE:
             self._record_and_close(positions, pnl, decision.reason)
@@ -392,6 +419,16 @@ class TradingEngine:
             self._round_opened += 1
             self._round_core_dir = decision.direction
             self._last_action_price = mid
+            # BURST OPEN (opt-in): a strategy may set `burst_open` = N to open
+            # several same-direction legs in THIS one cycle, so they appear at
+            # once (video-style basket) instead of one per loop. Best-effort:
+            # stop if a leg fails. Strategies without burst_open are unaffected.
+            burst = int(getattr(self.strategy, "burst_open", 0) or 0)
+            for i in range(max(0, burst - 1)):
+                if not self._open(symbol, decision.direction,
+                                  f"burst leg #{i + 2}", decision.lot):
+                    break
+                self._round_opened += 1
         elif decision.kind == Decision.ADD:
             # a trade opposite the core = a hedge -> mark the round as hedged
             is_hedge = (self._round_core_dir is not None

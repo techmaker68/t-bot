@@ -38,7 +38,7 @@ KILL_SWITCH_FILE = "STOP"
 #
 # Profit is reported in USD by MT5, so PROFIT_TARGET/BASKET_STOP work on either;
 # only GRID_STEP must match the instrument's price scale.
-SYMBOL = "BTCUSD"
+SYMBOL = "XAUUSD"
 
 # MetaTrader timeframe used ONLY for the trend filter (direction choice).
 # Options: "M1", "M5", "M15". M1 = react fast, M5 = steadier direction.
@@ -74,7 +74,7 @@ TIMEFRAME = "M5"
 #                              and close at BREAK-EVEN (no profit); +$1 / -$15.
 # Switch here and restart. Every trade is tagged with the strategy that made it,
 # so the dashboard can compare them.
-STRATEGY = "trend_ride"
+STRATEGY = "grid_basket_scalp"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
