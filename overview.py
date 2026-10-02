@@ -230,8 +230,8 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
     <div class="btnrow">
       <button id="startall" class="big" onclick="fleet('start','Start ALL instances?')">▶ START ALL</button>
       <button id="killall" class="big" onclick="fleet('stop','KILL ALL — stop every instance and CLOSE ALL trades?')">■ KILL ALL (stop &amp; close)</button>
-      <button class="big" onclick="fleet('pause_on','Pause ALL (no new orders)?')">⏸ PAUSE ALL</button>
-      <button class="big" onclick="fleet('pause_off','Resume ALL?')">▶ RESUME ALL</button>
+      <button id="pauseall" class="big" onclick="fleet('pause_on','Pause ALL (no new orders)?')">⏸ PAUSE ALL</button>
+      <button id="resumeall" class="big" style="border-color:var(--green);color:var(--green)" onclick="fleet('pause_off','Resume ALL?')">▶ RESUME ALL</button>
     </div>
     <div class="sub" style="margin-top:12px">Manual — all instances</div>
     <div class="btnrow">
@@ -277,6 +277,13 @@ async function refresh(){
   else if(fs==='STOPPED'){ sb.textContent='■ STOPPED'; sb.style.color='var(--muted)'; }
   else if(fs==='MIXED'){ sb.textContent='◪ MIXED'; sb.style.color='var(--blue)'; }
   else { sb.textContent='— offline'; sb.style.color='var(--muted)'; }
+  // Show only the relevant pause/resume button for the current state.
+  const pauseBtn = document.getElementById('pauseall');
+  const resumeBtn = document.getElementById('resumeall');
+  if(fs==='RUNNING'){ pauseBtn.style.display=''; resumeBtn.style.display='none'; }
+  else if(fs==='PAUSED'){ pauseBtn.style.display='none'; resumeBtn.style.display=''; }
+  else if(fs==='MIXED'){ pauseBtn.style.display=''; resumeBtn.style.display=''; }
+  else { pauseBtn.style.display='none'; resumeBtn.style.display='none'; }  // STOPPED/offline
   // Prominent fleet trend banner: BUY green, SELL red, else muted.
   const tb = document.getElementById('fleettrend');
   const ft = d.fleet_trend;
