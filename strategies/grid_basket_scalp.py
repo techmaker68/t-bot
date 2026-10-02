@@ -42,7 +42,7 @@ from .base import Decision
 
 class GridBasketScalp(GridTrend):
     key = "grid_basket_scalp"
-    name = "Grid Basket Scalp (video-style)"
+    name = "Grid Basket Scalp"
     description = ("Burst-stacker: opens several same-side 0.01 lots right away "
                   "(one per loop up to max), closes the WHOLE basket at a small +$ "
                   "target, flips on trend cross. Steady green in chop, blow-up risk "
