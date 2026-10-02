@@ -110,9 +110,20 @@ def fleet_status():
     # -> they agree). "MIXED" if they disagree, "—" if none running.
     trends = {r.get("trend") for r in rows if r.get("running") and r.get("trend") in ("BUY", "SELL")}
     fleet_trend = (trends.pop() if len(trends) == 1 else ("MIXED" if trends else None))
+
+    # Fleet run-state across ONLINE instances: each is RUNNING / PAUSED / STOPPED.
+    # One shared state if they agree, else "MIXED"; None if nothing is online.
+    def _row_state(r):
+        if not r.get("running"):
+            return "STOPPED"
+        return "PAUSED" if r.get("paused") else "RUNNING"
+    states = {_row_state(r) for r in rows if r.get("online")}
+    fleet_state = (states.pop() if len(states) == 1 else ("MIXED" if states else None))
+
     return jsonify({"instances": rows, "total_pnl": round(tot_pnl, 2),
                     "total_net": round(tot_net, 2),
                     "total_equity": round(tot_eq, 2), "fleet_trend": fleet_trend,
+                    "fleet_state": fleet_state,
                     "running": n_run, "count": len(rows)})
 
 
@@ -194,9 +205,15 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 </style></head><body><div class=wrap>
   <h1>XAU Bot — Fleet Overview</h1>
 
-  <div class="panel" style="text-align:center; padding:20px">
-    <div class="lbl">Current trend</div>
-    <div id="fleettrend" style="font-size:46px; font-weight:800; letter-spacing:.06em; margin-top:4px">—</div>
+  <div style="display:flex; gap:14px; margin-bottom:14px; flex-wrap:wrap">
+    <div class="panel" style="flex:1; min-width:220px; text-align:center; padding:20px; margin:0">
+      <div class="lbl">Fleet status</div>
+      <div id="fleetstate" style="font-size:42px; font-weight:800; letter-spacing:.05em; margin-top:4px">—</div>
+    </div>
+    <div class="panel" style="flex:1; min-width:220px; text-align:center; padding:20px; margin:0">
+      <div class="lbl">Current trend</div>
+      <div id="fleettrend" style="font-size:42px; font-weight:800; letter-spacing:.05em; margin-top:4px">—</div>
+    </div>
   </div>
 
   <div class="panel">
@@ -252,6 +269,14 @@ function money(x){ if(x===null||x===undefined) return '—';
 function esc(x){ return (x==null?'':String(x)).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 async function refresh(){
   let d; try{ d=await (await fetch('/api/fleet/status')).json(); }catch(e){ return; }
+  // Prominent fleet STATUS banner: RUNNING green, PAUSED amber, STOPPED muted.
+  const sb = document.getElementById('fleetstate');
+  const fs = d.fleet_state;
+  if(fs==='RUNNING'){ sb.textContent='● RUNNING'; sb.style.color='var(--green)'; }
+  else if(fs==='PAUSED'){ sb.textContent='⏸ PAUSED'; sb.style.color='var(--amber)'; }
+  else if(fs==='STOPPED'){ sb.textContent='■ STOPPED'; sb.style.color='var(--muted)'; }
+  else if(fs==='MIXED'){ sb.textContent='◪ MIXED'; sb.style.color='var(--blue)'; }
+  else { sb.textContent='— offline'; sb.style.color='var(--muted)'; }
   // Prominent fleet trend banner: BUY green, SELL red, else muted.
   const tb = document.getElementById('fleettrend');
   const ft = d.fleet_trend;
