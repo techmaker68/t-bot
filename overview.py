@@ -284,6 +284,12 @@ async function refresh(){
   else if(fs==='PAUSED'){ pauseBtn.style.display='none'; resumeBtn.style.display=''; }
   else if(fs==='MIXED'){ pauseBtn.style.display=''; resumeBtn.style.display=''; }
   else { pauseBtn.style.display='none'; resumeBtn.style.display='none'; }  // STOPPED/offline
+  // Show START only when stopped, KILL only when running/paused (both if mixed).
+  const startBtn = document.getElementById('startall');
+  const killBtn = document.getElementById('killall');
+  if(fs==='STOPPED'){ startBtn.style.display=''; killBtn.style.display='none'; }
+  else if(fs==='RUNNING' || fs==='PAUSED'){ startBtn.style.display='none'; killBtn.style.display=''; }
+  else { startBtn.style.display=''; killBtn.style.display=''; }  // MIXED / offline -> both
   // Prominent fleet trend banner: BUY green, SELL red, else muted.
   const tb = document.getElementById('fleettrend');
   const ft = d.fleet_trend;
