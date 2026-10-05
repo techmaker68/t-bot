@@ -107,8 +107,10 @@ def fleet_status():
             "net_pnl": stats.get("total_pnl"),       # realized P&L from closed baskets
             "trend": st.get("trend"),                # current signal: BUY / SELL / FLAT
             "trend_override": st.get("trend_override"),
-            "basket_stop": st.get("basket_stop"),    # live effective stop ($), None=default/off
+            "basket_stop_mode": st.get("basket_stop_mode"),
+            "basket_stop": st.get("basket_stop"),    # effective $ stop (None if price/off)
             "basket_stop_off": st.get("basket_stop_off"),
+            "basket_stop_price": st.get("basket_stop_price"),
             "basket_stop_default": st.get("basket_stop_default"),
             "basket_stop_overridden": st.get("basket_stop_overridden"),
             "last_action": st.get("last_action"),
@@ -176,7 +178,9 @@ def fleet_action(action):
         method = "POST"
     elif action == "basket_stop":
         val = request.values.get("value", "")
-        path = f"/api/basket_stop?value={urllib.parse.quote(val)}"
+        mode = request.values.get("mode", "")
+        path = (f"/api/basket_stop?mode={urllib.parse.quote(mode)}"
+                f"&value={urllib.parse.quote(val)}")
         method = "POST"
     elif action == "strategy":
         val = request.values.get("value", "")
@@ -290,9 +294,11 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <button onclick="fleet('range_clear')">Clear (auto)</button>
     </div>
     <div class="btnrow" style="margin-top:8px; align-items:center">
-      <span class="m">Basket stop $ (all):</span>
-      <input id="bsval" type="number" step="1" placeholder="e.g. -40" style="width:110px">
-      <button onclick="applyBasketStopAll()">Set (live)</button>
+      <span class="m">Basket stop (all):</span>
+      <input id="bsval" type="number" step="1" placeholder="$ e.g. -40" style="width:110px">
+      <button onclick="applyBasketStopAll('dollar')">Set $ stop</button>
+      <input id="bsprice" type="number" step="0.01" placeholder="price e.g. 4100" style="width:140px">
+      <button onclick="applyBasketStopAll('price')">Set price stop</button>
       <button onclick="applyBasketStopAll('default')">Default</button>
       <button style="border-color:var(--red);color:var(--red)" onclick="applyBasketStopAll('off')">✕ Remove (off)</button>
       <span id="bsfleet" class="m" style="margin-left:6px"></span>
@@ -316,14 +322,18 @@ function money(x){ if(x===null||x===undefined) return '—';
   const n=Number(x); const c=n>=0?'g':'r'; return '<span class="'+c+'">'+(n>=0?'+':'')+n.toFixed(2)+'</span>'; }
 function esc(x){ return (x==null?'':String(x)).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 function bsLabel(r){   // short text status of one instance's basket stop
-  if(r.basket_stop_off) return 'OFF';
+  const m=r.basket_stop_mode||'default';
+  if(m==='off') return 'OFF';
+  if(m==='price') return '@'+(r.basket_stop_price!=null?Number(r.basket_stop_price).toFixed(0):'?')+' (price)';
   const v = r.basket_stop!=null ? '$'+Number(r.basket_stop).toFixed(0) : 'config';
-  return r.basket_stop_overridden ? v+' (custom)' : v+' (def)';
+  return (m==='dollar') ? v+' (custom)' : v+' (def)';
 }
 function stopCell(r){  // table cell version, colour-coded
-  if(r.basket_stop_off) return '<span class=r title="no safety stop — blow-up risk">OFF ⚠</span>';
+  const m=r.basket_stop_mode||'default';
+  if(m==='off') return '<span class=r title="no safety stop — blow-up risk">OFF ⚠</span>';
+  if(m==='price') return '<span class=b title="price-level stop">@'+(r.basket_stop_price!=null?Number(r.basket_stop_price).toFixed(0):'?')+'</span>';
   const v = r.basket_stop!=null ? '$'+Number(r.basket_stop).toFixed(0) : '—';
-  if(r.basket_stop_overridden) return '<span class=a>'+v+' <span style="font-size:9px">custom</span></span>';
+  if(m==='dollar') return '<span class=a>'+v+' <span style="font-size:9px">custom</span></span>';
   return v+' <span class=m style="font-size:9px">def</span>';
 }
 async function refresh(){
@@ -421,12 +431,14 @@ async function applyRangeAll(){
   const r = await (await fetch('/api/fleet/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi),{method:'POST'})).json();
   note('range', r.results); refresh();
 }
-async function applyBasketStopAll(force){
-  let v = (force!==undefined) ? force : document.getElementById('bsval').value;
-  if(force===undefined && v===''){ alert('Enter a stop (e.g. -40), or use Default / Remove.'); return; }
-  if(force==='off' && !confirm('Remove the basket stop on EVERY instance? With NO stop a single runaway basket can wipe an account. Demo only — proceed?')) return;
-  const r = await (await fetch('/api/fleet/basket_stop?value='+encodeURIComponent(String(v)),{method:'POST'})).json();
-  if(force!==undefined) document.getElementById('bsval').value='';
+async function applyBasketStopAll(mode){
+  let value='';
+  if(mode==='dollar'){ value=document.getElementById('bsval').value;
+    if(value===''){ alert('Enter a $ loss, e.g. -40'); return; } }
+  else if(mode==='price'){ value=document.getElementById('bsprice').value;
+    if(value===''){ alert('Enter a price level, e.g. 4100'); return; } }
+  else if(mode==='off'){ if(!confirm('Remove the basket stop on EVERY instance? With NO stop a single runaway basket can wipe an account. Demo only — proceed?')) return; }
+  const r = await (await fetch('/api/fleet/basket_stop?mode='+encodeURIComponent(mode)+'&value='+encodeURIComponent(String(value)),{method:'POST'})).json();
   note('basket_stop', r.results); refresh();
 }
 async function loadStrats(){

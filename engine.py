@@ -58,12 +58,19 @@ class TradingEngine:
         self._price_range = None        # None = auto | (low, high) entry band
         self._paused = False            # True = don't open NEW orders; manage/close existing
         self._commands = []             # queued ('open','BUY'/'SELL') / ('close',)
-        # Live basket-stop override (set from the dashboard/overview, applied next
-        # loop WITHOUT a restart). None = use the strategy's built-in default;
-        # a float = use that $ stop; "off" = DISABLE the stop (no catastrophe cap).
-        # Needed because the basket-scalp strategies hard-code basket_stop as a
-        # class attribute, so the Config-tab BASKET_STOP is ignored for them.
-        self._basket_stop_override = None
+        # Live basket-stop control (set from the dashboard/overview, applied next
+        # loop WITHOUT a restart). Needed because the basket-scalp strategies
+        # hard-code basket_stop as a class attribute, so the Config-tab BASKET_STOP
+        # is ignored for them. Modes:
+        #   "default" -> use the strategy's built-in $ stop
+        #   "dollar"  -> custom $ P&L stop (self._stop_dollar)
+        #   "price"   -> close when the market PRICE reaches self._stop_price on the
+        #                LOSING side of the basket (an engine-level stop; the $ stop
+        #                is disabled while this mode is active)
+        #   "off"     -> NO stop at all (no catastrophe cap)
+        self._stop_mode = "default"
+        self._stop_dollar = None        # custom $ stop for "dollar" mode
+        self._stop_price = None         # price level for "price" mode
         self._basket_stop_default = getattr(self.strategy, "basket_stop", None)
 
         # Live snapshot the UI polls. Updated every loop.
@@ -89,10 +96,13 @@ class TradingEngine:
             "trend_override": None,       # None = auto (manual trend from UI)
             "price_range": None,          # None = auto (manual entry band from UI)
             "paused": False,              # True = not opening new orders (UI PAUSE)
-            "basket_stop": getattr(self.strategy, "basket_stop", None),
+            "basket_stop_mode": "default",   # default | dollar | price | off
+            "basket_stop": getattr(self.strategy, "basket_stop", None),  # effective $ stop
             "basket_stop_off": False,     # True = basket stop DISABLED (no cap)
+            "basket_stop_price": None,    # price level when mode == price
+            "basket_stop_price_armed": None,  # True/False = price level is on the losing side
             "basket_stop_default": self._basket_stop_default,  # strategy's built-in stop
-            "basket_stop_overridden": False,  # True = user set a live value/off (not default)
+            "basket_stop_overridden": False,  # True = not using the strategy default
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -169,51 +179,89 @@ class TradingEngine:
         with self._ctl_lock:
             return self._paused
 
-    def set_basket_stop(self, value):
-        """Live-adjust the basket safety stop ($) WITHOUT a restart (applies to the
-        running basket on the next loop). Accepts:
-          None / "" / "default" / "reset"   -> use the strategy's built-in default
-          "off" / "none" / "remove" / "disable" -> DISABLE the stop (no cap!)
-          a number (e.g. -40)                -> use that $ stop."""
+    def set_basket_stop(self, mode, value=None):
+        """Live-set the basket stop WITHOUT a restart (applies next loop). `mode`:
+          "default"/"reset"/""   -> the strategy's built-in $ stop
+          "dollar"/"usd"/"$"     -> custom $ P&L stop; `value` = the $ amount (e.g. -40)
+          "price"/"range"/"level"-> PRICE-level stop; `value` = the price (e.g. 4100).
+                                    Closes the basket when the market reaches `value`
+                                    on the LOSING side; the $ stop is disabled.
+          "off"/"none"/"remove"  -> NO stop at all (no catastrophe cap)."""
+        m = str(mode or "").strip().lower()
         with self._ctl_lock:
-            if value is None:
-                self._basket_stop_override = None
-                return
-            s = str(value).strip().lower()
-            if s in ("", "default", "reset", "auto"):
-                self._basket_stop_override = None
-            elif s in ("off", "none", "remove", "disable", "disabled"):
-                self._basket_stop_override = "off"
-            else:
+            if m in ("", "default", "reset", "auto"):
+                self._stop_mode = "default"
+            elif m in ("off", "none", "remove", "disable", "disabled"):
+                self._stop_mode = "off"
+            elif m in ("dollar", "usd", "$", "hard"):
                 try:
-                    self._basket_stop_override = float(value)
+                    self._stop_dollar = float(value)
+                    self._stop_mode = "dollar"
                 except (TypeError, ValueError):
                     pass            # ignore garbage; keep the current setting
-
-    def _read_basket_stop_override(self):
-        with self._ctl_lock:
-            return self._basket_stop_override
-
-    def _effective_basket_stop(self):
-        """(value_or_None, is_off): the stop shown on the UI. value None with
-        is_off False means 'using the strategy/config default of None'."""
-        ov = self._read_basket_stop_override()
-        if ov == "off":
-            return (None, True)
-        if ov is None:
-            return (self._basket_stop_default, False)
-        return (float(ov), False)
+            elif m in ("price", "range", "level"):
+                try:
+                    self._stop_price = float(value)
+                    self._stop_mode = "price"
+                except (TypeError, ValueError):
+                    pass
 
     def _apply_basket_stop(self):
-        """Push the live override onto the strategy so evaluate() uses it this tick.
-        "off" sets an unreachable stop so the basket only ever closes on target."""
-        ov = self._read_basket_stop_override()
-        if ov == "off":
-            self.strategy.basket_stop = -1e15
-        elif ov is None:
-            self.strategy.basket_stop = self._basket_stop_default
-        else:
-            self.strategy.basket_stop = float(ov)
+        """Push the active $ stop onto the strategy so evaluate() uses it this tick.
+        In "price"/"off" mode the strategy's $ stop is set unreachable (the engine's
+        price check, or nothing, handles the exit instead)."""
+        with self._ctl_lock:
+            m = self._stop_mode
+            if m == "default":
+                self.strategy.basket_stop = self._basket_stop_default
+            elif m == "dollar":
+                self.strategy.basket_stop = self._stop_dollar
+            else:                                  # price | off -> no $ stop
+                self.strategy.basket_stop = -1e15
+
+    def _price_stop_hit(self, basket_dir, tick, positions):
+        """True when mode == price and the market has reached the configured level
+        on the LOSING side of the open basket. Guarded so a level set on the
+        WINNING side (where the +$ target belongs) never triggers (no instant
+        close): BUY stops below the avg entry, SELL stops above it."""
+        with self._ctl_lock:
+            if self._stop_mode != "price" or self._stop_price is None:
+                return False
+            p = self._stop_price
+        entries = [getattr(pos, "price_open", None) for pos in positions]
+        entries = [e for e in entries if e is not None]
+        if not entries:
+            return False
+        avg = sum(entries) / len(entries)
+        if basket_dir == "BUY":
+            return p < avg and tick.bid <= p
+        if basket_dir == "SELL":
+            return p > avg and tick.ask >= p
+        return False
+
+    def _stop_status(self, basket_dir=None, positions=None):
+        """Status fields describing the active basket stop (for the UI)."""
+        with self._ctl_lock:
+            m = self._stop_mode
+            dollar = (self._basket_stop_default if m == "default"
+                      else self._stop_dollar if m == "dollar" else None)
+            price = self._stop_price if m == "price" else None
+        armed = None
+        if m == "price" and price is not None and basket_dir and positions:
+            entries = [getattr(p, "price_open", None) for p in positions]
+            entries = [e for e in entries if e is not None]
+            if entries:
+                avg = sum(entries) / len(entries)
+                armed = (price < avg) if basket_dir == "BUY" else (price > avg)
+        return {
+            "basket_stop_mode": m,
+            "basket_stop": dollar,
+            "basket_stop_off": (m == "off"),
+            "basket_stop_price": price,
+            "basket_stop_price_armed": armed,
+            "basket_stop_default": self._basket_stop_default,
+            "basket_stop_overridden": (m != "default"),
+        }
 
     def _read_trend_override(self):
         with self._ctl_lock:
@@ -409,10 +457,15 @@ class TradingEngine:
         trend_override = self._read_trend_override()
         price_range = self._read_price_range()
         paused = self._read_paused()
-        # Push any live basket-stop override onto the strategy BEFORE evaluate() so
-        # the running basket's stop is current this tick.
+        # Push the active $ stop onto the strategy BEFORE evaluate() so the running
+        # basket's stop is current this tick.
         self._apply_basket_stop()
-        eff_bs, bs_off = self._effective_basket_stop()
+        # PRICE-level stop (engine-level, takes priority): if the market reached the
+        # configured level on the losing side, close the whole basket now.
+        if positions and self._price_stop_hit(basket_dir, tick, positions):
+            self._record_and_close(positions, pnl, "price-stop")
+            return
+        stopst = self._stop_status(basket_dir, positions)
 
         # Build the context (with banked profit + spacing anchor) and decide.
         ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
@@ -440,10 +493,7 @@ class TradingEngine:
             "trend_override": trend_override,
             "price_range": list(price_range) if price_range else None,
             "paused": paused,
-            "basket_stop": eff_bs,              # live effective stop ($), None if off/unset
-            "basket_stop_off": bs_off,          # True = stop DISABLED (no cap)
-            "basket_stop_default": self._basket_stop_default,       # strategy's built-in stop
-            "basket_stop_overridden": self._read_basket_stop_override() is not None,
+            **stopst,                            # basket_stop_mode / _price / _off / ...
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables
         })

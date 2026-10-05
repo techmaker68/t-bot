@@ -250,12 +250,26 @@ PAGE = """
       <span id="pausecur" class="m" style="margin-left:6px">manual orders ignore the price range</span>
     </div>
     <div class="mrow">
-      <span class="mlabel">Basket stop ($)</span>
-      <input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40">
-      <button class="fbtn" id="bs-set" onclick="setBasketStop()">Set (live)</button>
+      <span class="mlabel">Basket stop</span>
+      <button class="fbtn" id="bsm-dollar" onclick="bsMode('dollar')">$ Dollar stop</button>
+      <button class="fbtn" id="bsm-price" onclick="bsMode('price')">◎ Price stop</button>
       <button class="fbtn" id="bs-def" onclick="setBasketStop('default')">Default</button>
       <button class="fbtn" id="bs-off" style="border-color:var(--red);color:var(--red)" onclick="setBasketStop('off')">✕ Remove (off)</button>
       <span id="bscur" class="m" style="margin-left:6px"></span>
+    </div>
+    <div class="mrow" id="bsrow-dollar">
+      <span class="mlabel"></span>
+      <input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40">
+      <span class="m">$ loss →</span>
+      <button class="fbtn" onclick="setBasketStop('dollar')">Set $ stop (live)</button>
+      <span class="m" style="margin-left:6px">close the basket at this floating loss</span>
+    </div>
+    <div class="mrow" id="bsrow-price" style="display:none">
+      <span class="mlabel"></span>
+      <input class="minp" id="bsprice" type="number" step="0.01" placeholder="e.g. 4100">
+      <span class="m">price →</span>
+      <button class="fbtn" onclick="setBasketStop('price')">Set price stop (live)</button>
+      <span id="bspricehint" class="m" style="margin-left:6px"></span>
     </div>
   </div>
 </div>
@@ -496,31 +510,48 @@ function updateManual(st){
   document.getElementById('pausecur').textContent =
      paused ? 'PAUSED — no new orders (open basket still managed)'
             : 'manual orders ignore the price range';
-  const bc = document.getElementById('bscur');
-  const setB=document.getElementById('bs-set'), defB=document.getElementById('bs-def'), offB=document.getElementById('bs-off');
-  setB.classList.remove('active'); defB.classList.remove('active'); offB.classList.remove('active');
+  const dolB=document.getElementById('bsm-dollar'), prB=document.getElementById('bsm-price'),
+        defB=document.getElementById('bs-def'), offB=document.getElementById('bs-off');
+  [dolB,prB,defB,offB].forEach(b=>b.classList.remove('active'));
   const def = (st.basket_stop_default!==null && st.basket_stop_default!==undefined)
                 ? '$'+Number(st.basket_stop_default).toFixed(0) : 'config';
-  if(st.basket_stop_off){
-    bc.innerHTML = '<span style="color:var(--red);font-weight:700">● CURRENT: OFF — no safety stop (blow-up risk)</span> <span class=m>· default '+def+'</span>';
+  const mode = st.basket_stop_mode || 'default';
+  const bc = document.getElementById('bscur');
+  if(mode==='off'){
     offB.classList.add('active');
-  } else if(st.basket_stop_overridden){
-    bc.innerHTML = '<span style="color:var(--amber);font-weight:700">● CURRENT: $'+Number(st.basket_stop).toFixed(2)+' (custom)</span> <span class=m>· default '+def+'</span>';
-    setB.classList.add('active');
+    bc.innerHTML = '<span style="color:var(--red);font-weight:700">● CURRENT: OFF — no safety stop (blow-up risk)</span> <span class=m>· default '+def+'</span>';
+  } else if(mode==='price'){
+    prB.classList.add('active');
+    const armed = st.basket_stop_price_armed;
+    const warn = (armed===false) ? ' <span style="color:var(--red)">⚠ level is on the WINNING side — won\\'t trigger</span>' : '';
+    bc.innerHTML = '<span style="color:var(--blue);font-weight:700">● CURRENT: PRICE stop @ '+Number(st.basket_stop_price).toFixed(2)+'</span>'+warn+' <span class=m>· $ stop disabled · default '+def+'</span>';
+  } else if(mode==='dollar'){
+    dolB.classList.add('active');
+    bc.innerHTML = '<span style="color:var(--amber);font-weight:700">● CURRENT: $'+Number(st.basket_stop).toFixed(2)+' (custom $)</span> <span class=m>· default '+def+'</span>';
   } else {
-    const cur = (st.basket_stop!==null && st.basket_stop!==undefined) ? '$'+Number(st.basket_stop).toFixed(2) : def;
-    bc.innerHTML = '<span style="color:var(--green);font-weight:700">● CURRENT: '+cur+' (default)</span>';
     defB.classList.add('active');
+    const cur = (st.basket_stop!==null && st.basket_stop!==undefined) ? '$'+Number(st.basket_stop).toFixed(2) : def;
+    bc.innerHTML = '<span style="color:var(--green);font-weight:700">● CURRENT: '+cur+' (default $ stop)</span>';
   }
+  const bidNow = (st.bid!==null && st.bid!==undefined) ? Number(st.bid).toFixed(2) : '?';
+  document.getElementById('bspricehint').textContent = 'now '+bidNow+' · BUY basket → set BELOW · SELL basket → set ABOVE';
+  showStopRow(stopUiMode || (mode==='price' ? 'price' : 'dollar'));
 }
-async function setBasketStop(force){
-  let v = (force!==undefined) ? force : document.getElementById('bsval').value;
-  if(force===undefined && v===''){ alert('Enter a stop value (e.g. -40), or use Default / Remove.'); return; }
-  if(force==='off' && !confirm('Remove the basket stop? With NO stop a single runaway basket can wipe the account. Demo only — proceed?')) return;
-  const body = new URLSearchParams({value: String(v)});
-  const r = await (await fetch('/api/basket_stop',{method:'POST',body})).json();
+let stopUiMode=null;
+function bsMode(m){ stopUiMode=m; showStopRow(m); }
+function showStopRow(m){
+  document.getElementById('bsrow-dollar').style.display = (m==='price') ? 'none' : '';
+  document.getElementById('bsrow-price').style.display  = (m==='price') ? '' : 'none';
+}
+async function setBasketStop(mode){
+  let value='';
+  if(mode==='dollar'){ value=document.getElementById('bsval').value;
+    if(value===''){ alert('Enter a $ loss amount, e.g. -40'); return; } }
+  else if(mode==='price'){ value=document.getElementById('bsprice').value;
+    if(value===''){ alert('Enter a price level, e.g. 4100'); return; } }
+  else if(mode==='off'){ if(!confirm('Remove the basket stop? With NO stop a single runaway basket can wipe the account. Demo only — proceed?')) return; }
+  const r = await (await fetch('/api/basket_stop',{method:'POST',body:new URLSearchParams({mode, value})})).json();
   if(!r.ok){ alert(r.msg||'failed'); return; }
-  if(force!==undefined) document.getElementById('bsval').value='';
   refresh();
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
@@ -1182,27 +1213,29 @@ def api_pause(mode):
 
 @app.route("/api/basket_stop", methods=["POST"])
 def api_basket_stop():
-    """Live-adjust the basket safety stop ($) WITHOUT restarting the engine.
-    `value` (form/query): a number (e.g. -40), 'off'/'remove' to DISABLE the stop,
-    or ''/'default' to reset to the strategy's built-in default."""
+    """Live-set the basket stop WITHOUT restarting the engine. Params (form/query):
+      mode  = default | dollar | price | off   (default: dollar if a value is given)
+      value = the $ amount (dollar mode) or the price level (price mode)."""
     with _lock:
         eng = _need_engine()
         if eng is None:
             return jsonify({"ok": False, "msg": "engine not running"})
-        raw = request.values.get("value", "")
-        eng.set_basket_stop(raw)
-        val, off = eng._effective_basket_stop()
-        if off:
+        mode = (request.values.get("mode", "") or "").strip().lower()
+        value = request.values.get("value", "")
+        if not mode:
+            mode = "dollar" if value not in ("", None) else "default"
+        eng.set_basket_stop(mode, value)
+        st = eng._stop_status()
+        m = st["basket_stop_mode"]
+        if m == "off":
             _log_sink("[UI] Basket stop DISABLED — NO catastrophe cap (demo).")
-            disp = "OFF"
-        elif val is None:
-            _log_sink("[UI] Basket stop reset to strategy default.")
-            disp = "default"
+        elif m == "price":
+            _log_sink(f"[UI] Basket stop = PRICE level {st['basket_stop_price']} (live).")
+        elif m == "dollar":
+            _log_sink(f"[UI] Basket stop = ${st['basket_stop']:.2f} (live).")
         else:
-            _log_sink(f"[UI] Basket stop set to ${val:.2f} (live).")
-            disp = f"${val:.2f}"
-    return jsonify({"ok": True, "basket_stop": val, "basket_stop_off": off,
-                    "display": disp})
+            _log_sink("[UI] Basket stop reset to strategy default.")
+    return jsonify({"ok": True, **st})
 
 
 @app.route("/api/strategy", methods=["POST"])
