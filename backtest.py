@@ -290,6 +290,13 @@ _OVERRIDABLE = {
     "entry_buffer": _cast_num,            # basket scalp: min $ past the MA before opening (0 = at the cross)
     "max_stretch": _cast_num,             # basket scalp: max $ past the MA before opening (0 = no cap)
     "confirm_checks": _cast_int,          # basket scalp: consecutive trend-agree checks before opening
+    "recovery_trigger": _cast_num,        # recovery: floating $ loss that starts re-adding legs
+    "recovery_add": _cast_int,            # recovery: legs added per burst
+    "recovery_step": _cast_num,           # recovery: extra $ drawdown before the next burst
+    "recovery_legs": _cast_int,           # layered: legs per recovery sub-basket
+    "recovery_target": _cast_num,         # layered: +$ to close a recovery scalp
+    "parked_target": _cast_num,           # layered: +$ the parked group must recover to
+    "max_total_trades": _cast_int,        # recovery: hard cap on total legs
     "max_trades": _cast_int,
     "range_period": _cast_int,
     "trail_start": _cast_nullable,        # trend_ride trailing arm (None = off)

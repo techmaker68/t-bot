@@ -45,6 +45,11 @@ class TradingEngine:
         self._round_start = None      # datetime the current basket first opened
         self._round_realized = 0.0    # profit banked mid-round (harvested hedges)
         self._round_opened = 0         # count of trades opened this round
+        # Max Adverse / Favourable Excursion of the OPEN basket (total floating $,
+        # incl. banked): how far it ever went AGAINST (worst, most negative) and FOR
+        # (best) us before it closed. Useful with no stop to see how deep it dug.
+        self._round_worst = 0.0
+        self._round_best = 0.0
         self._last_action_price = None  # price of last open / harvest (for spacing)
         self._round_core_dir = None    # direction of the round's first trade
         self._round_hedged = False     # did this round ever open an opposite trade?
@@ -91,6 +96,8 @@ class TradingEngine:
             "trend": None,
             "basket_count": 0,
             "basket_pnl": 0.0,
+            "basket_worst": 0.0,          # worst floating $ this basket reached (MAE)
+            "basket_best": 0.0,           # best floating $ this basket reached (MFE)
             "basket_direction": None,
             "last_action": "idle",
             "trend_override": None,       # None = auto (manual trend from UI)
@@ -439,6 +446,14 @@ class TradingEngine:
         if positions and self._round_start is None:
             self._round_start = datetime.datetime.now()
 
+        # Track the basket's worst/best floating total this round (MAE / MFE).
+        if positions:
+            cur_total = pnl + self._round_realized
+            if cur_total < self._round_worst:
+                self._round_worst = cur_total
+            if cur_total > self._round_best:
+                self._round_best = cur_total
+
         # A whole-basket close stays latched until flat and reconciled.
         if self._closing_reason is not None:
             self._record_and_close(positions, pnl, self._closing_reason)
@@ -487,6 +502,8 @@ class TradingEngine:
             "spread": round(tick.ask - tick.bid, 5),
             "basket_count": len(positions),
             "basket_pnl": round(pnl + self._round_realized, 2),  # total incl. banked
+            "basket_worst": round(self._round_worst, 2) if positions else 0.0,
+            "basket_best": round(self._round_best, 2) if positions else 0.0,
             "basket_direction": basket_dir,
             "basket_hedged": self._round_hedged,
             "trend": signal if signal else "FLAT",
@@ -758,6 +775,11 @@ class TradingEngine:
             "outcome": "win" if total >= 0 else "loss",
             "reason": self._closing_reason,
             "hedged": self._round_hedged,
+            # Max Adverse / Favourable Excursion: how far the basket went AGAINST
+            # (worst floating $) and FOR (best) before it closed. With no stop this
+            # shows how deep each basket actually dug.
+            "worst_pnl": round(self._round_worst, 2),
+            "best_pnl": round(self._round_best, 2),
             # Extra context for later analysis (equity curve / per-account).
             "account": self.status.get("account"),
             "equity_after": self.status.get("equity"),
@@ -768,6 +790,8 @@ class TradingEngine:
         self._round_start = None
         self._round_realized = 0.0
         self._round_opened = 0
+        self._round_worst = 0.0
+        self._round_best = 0.0
         self._last_action_price = None
         self._round_core_dir = None
         self._round_hedged = False

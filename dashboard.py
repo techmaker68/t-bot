@@ -195,6 +195,7 @@ PAGE = """
   <div class="panel">
     <h2>Live basket</h2>
     <div class="kv"><span>Combined P&L</span><b class="big" id="pnl">$0.00</b></div>
+    <div class="kv"><span title="deepest this basket has floated against you (max adverse excursion)">Worst so far</span><b id="worst" class="m">$0.00</b></div>
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
@@ -431,9 +432,9 @@ PAGE = """
     <div class="tbl-scroll">
       <table><thead><tr>
         <th>#</th><th>Closed</th><th>Side</th><th>Orders</th>
-        <th>Duration</th><th>Reason</th><th>P&L</th>
+        <th>Duration</th><th>Reason</th><th title="worst the basket floated against you (max adverse excursion)">Worst</th><th>P&L</th>
       </tr></thead><tbody id="trows">
-        <tr><td colspan="7" class="empty">No baskets closed yet.</td></tr>
+        <tr><td colspan="8" class="empty">No baskets closed yet.</td></tr>
       </tbody></table>
     </div>
   </div>
@@ -758,6 +759,10 @@ async function refresh(){
   const pe = document.getElementById('pnl');
   pe.textContent = (pnl>=0?'+$':'-$') + Math.abs(pnl).toFixed(2);
   pe.className = 'big ' + (pnl>=0?'g':'r');
+  const worst = st.basket_worst ?? 0;
+  const we = document.getElementById('worst');
+  we.textContent = (worst>=0?'$':'-$') + Math.abs(worst).toFixed(2);
+  we.className = worst<0 ? 'r' : 'm';
   document.getElementById('count').textContent = st.basket_count ?? 0;
   document.getElementById('side').textContent =
      (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
@@ -903,15 +908,19 @@ async function refreshTrades(){
   document.getElementById('tbw').textContent='$'+(s.best||0).toFixed(2)+' / $'+(s.worst||0).toFixed(2);
   document.getElementById('tpf').textContent= s.profit_factor==null?'—':s.profit_factor;
   const tb=document.getElementById('trows');
-  if(!trades.length){ tb.innerHTML='<tr><td colspan="7" class="empty">No baskets closed yet.</td></tr>'; }
+  if(!trades.length){ tb.innerHTML='<tr><td colspan="8" class="empty">No baskets closed yet.</td></tr>'; }
   else{
     tb.innerHTML=trades.map(t=>{
       const cls=t.pnl>=0?'win':'loss';
       const time=(t.closed||'').split(' ')[1]||t.closed;
       const pnl=(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(2);
       const hb = t.hedged ? '<span class="hedgebadge">HEDGE</span>' : '';
+      const worst = (t.worst_pnl!=null && t.worst_pnl!==undefined)
+            ? ((t.worst_pnl<0?'-$':'$')+Math.abs(t.worst_pnl).toFixed(2)) : '—';
+      const wcls = (t.worst_pnl!=null && t.worst_pnl<0) ? 'loss' : '';
       return '<tr><td>'+t.id+'</td><td>'+time+'</td><td>'+t.side+hb+'</td><td>'+t.orders+
              '</td><td>'+fmtDur(t.duration_sec)+'</td><td>'+t.reason+
+             '</td><td class="'+wcls+'" title="worst this basket floated (MAE)">'+worst+
              '</td><td class="'+cls+'">'+pnl+'</td></tr>';
     }).join('');
   }
