@@ -53,7 +53,7 @@ class GridBasketScalpRecovery(GridBasketScalp):
                   "stop are the safety. Demo only.")
 
     # Floating loss ($) at which recovery STARTS adding legs (negative).
-    recovery_trigger = -20.0
+    recovery_trigger = -50.0
     # Legs added per recovery burst.
     recovery_add = 6
     # Each additional -$ this far deeper triggers the next burst (|trigger| default).

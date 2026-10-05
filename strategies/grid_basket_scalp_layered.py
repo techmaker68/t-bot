@@ -45,7 +45,7 @@ class GridBasketScalpLayered(GridBasketScalp):
                   "return. Range-harvesting; bounded leg count + wide catastrophe "
                   "stop. Demo only.")
 
-    recovery_trigger = -20.0   # combined floating $ that PARKS the basket + starts recovery
+    recovery_trigger = -50.0   # combined floating $ that PARKS the basket + starts recovery
     recovery_legs = 6          # legs in each recovery sub-basket
     recovery_target = None     # +$ to close the recovery group (None -> profit_target)
     parked_target = None       # +$ the PARKED group must recover to (None -> profit_target)
