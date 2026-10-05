@@ -22,6 +22,7 @@ from .trend_ride import TrendRide
 from .grid_trend_trail import GridTrendTrail
 from .ema200_trend import EMA200Trend
 from .grid_basket_scalp import GridBasketScalp
+from .grid_basket_scalp_ma200 import GridBasketScalpMA200
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
     GridTrend.key: GridTrend,
@@ -39,6 +40,7 @@ _STRATEGY_CLASSES = {
     GridTrendTrail.key: GridTrendTrail,
     EMA200Trend.key: EMA200Trend,
     GridBasketScalp.key: GridBasketScalp,
+    GridBasketScalpMA200.key: GridBasketScalpMA200,
 }
 
 

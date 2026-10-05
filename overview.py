@@ -19,6 +19,7 @@ import os
 import json
 import base64
 import urllib.request
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, Response, request, jsonify
@@ -98,6 +99,8 @@ def fleet_status():
             "net_pnl": stats.get("total_pnl"),       # realized P&L from closed baskets
             "trend": st.get("trend"),                # current signal: BUY / SELL / FLAT
             "trend_override": st.get("trend_override"),
+            "basket_stop": st.get("basket_stop"),    # live effective stop ($), None=default/off
+            "basket_stop_off": st.get("basket_stop_off"),
             "last_action": st.get("last_action"),
         }
 
@@ -151,6 +154,10 @@ def fleet_action(action):
         if lo == "" or hi == "":
             return jsonify({"ok": False, "msg": "need low and high"})
         path = f"/api/range?low={lo}&high={hi}"
+        method = "POST"
+    elif action == "basket_stop":
+        val = request.values.get("value", "")
+        path = f"/api/basket_stop?value={urllib.parse.quote(val)}"
         method = "POST"
     else:
         spec = _ACTIONS.get(action)
@@ -249,6 +256,13 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <button onclick="applyRangeAll()">Apply</button>
       <button onclick="fleet('range_clear')">Clear (auto)</button>
     </div>
+    <div class="btnrow" style="margin-top:8px; align-items:center">
+      <span class="m">Basket stop $ (all):</span>
+      <input id="bsval" type="number" step="1" placeholder="e.g. -40" style="width:110px">
+      <button onclick="applyBasketStopAll()">Set (live)</button>
+      <button onclick="applyBasketStopAll('default')">Default</button>
+      <button style="border-color:var(--red);color:var(--red)" onclick="applyBasketStopAll('off')">✕ Remove (off)</button>
+    </div>
     <div class="sub" id="actnote"></div>
   </div>
 
@@ -257,9 +271,9 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <thead><tr>
         <th>Instance</th><th>Account</th><th>Symbol</th><th>Strategy</th>
         <th>State</th><th>Open</th><th>Side</th><th>Net P&amp;L</th><th>Basket P&amp;L</th>
-        <th>Equity</th><th>Last action</th>
+        <th>Stop $</th><th>Equity</th><th>Last action</th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan=11 class=m>loading…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan=12 class=m>loading…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -302,7 +316,7 @@ async function refresh(){
   document.getElementById('toteq').textContent = (d.total_equity||0).toFixed(2);
   document.getElementById('totrun').textContent = d.running + ' / ' + d.count;
   const rows = d.instances.map(r=>{
-    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=10 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
+    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=11 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
     let state = r.running ? (r.paused ? '<span class="pill a" style="border-color:var(--amber)">PAUSED</span>'
                                       : '<span class="pill g" style="border-color:var(--green)">RUNNING</span>')
                           : '<span class="pill m" style="border-color:var(--muted)">STOPPED</span>';
@@ -319,11 +333,12 @@ async function refresh(){
       + '<td>'+side+'</td>'
       + '<td><b>'+money(r.net_pnl)+'</b></td>'
       + '<td>'+money(r.basket_pnl)+'</td>'
+      + '<td>'+(r.basket_stop_off ? '<span class=r>OFF</span>' : (r.basket_stop!=null ? ('$'+Number(r.basket_stop).toFixed(0)) : '<span class=m>def</span>'))+'</td>'
       + '<td>'+(r.equity!=null?Number(r.equity).toFixed(2):'—')+'</td>'
       + '<td class=m>'+esc(r.last_action||'')+'</td>'
       + '</tr>';
   });
-  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=11 class=m>no instances in instances.json</td></tr>';
+  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=12 class=m>no instances in instances.json</td></tr>';
 }
 async function fleet(action, confirmMsg){
   if(confirmMsg && !confirm(confirmMsg)) return;
@@ -336,6 +351,14 @@ async function applyRangeAll(){
   if(lo===''||hi===''){ alert('Enter both low and high.'); return; }
   const r = await (await fetch('/api/fleet/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi),{method:'POST'})).json();
   note('range', r.results); refresh();
+}
+async function applyBasketStopAll(force){
+  let v = (force!==undefined) ? force : document.getElementById('bsval').value;
+  if(force===undefined && v===''){ alert('Enter a stop (e.g. -40), or use Default / Remove.'); return; }
+  if(force==='off' && !confirm('Remove the basket stop on EVERY instance? With NO stop a single runaway basket can wipe an account. Demo only — proceed?')) return;
+  const r = await (await fetch('/api/fleet/basket_stop?value='+encodeURIComponent(String(v)),{method:'POST'})).json();
+  if(force!==undefined) document.getElementById('bsval').value='';
+  note('basket_stop', r.results); refresh();
 }
 function note(action, results){
   const parts = Object.entries(results||{}).map(([k,v])=>k+': '+v);

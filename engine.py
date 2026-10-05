@@ -58,6 +58,13 @@ class TradingEngine:
         self._price_range = None        # None = auto | (low, high) entry band
         self._paused = False            # True = don't open NEW orders; manage/close existing
         self._commands = []             # queued ('open','BUY'/'SELL') / ('close',)
+        # Live basket-stop override (set from the dashboard/overview, applied next
+        # loop WITHOUT a restart). None = use the strategy's built-in default;
+        # a float = use that $ stop; "off" = DISABLE the stop (no catastrophe cap).
+        # Needed because the basket-scalp strategies hard-code basket_stop as a
+        # class attribute, so the Config-tab BASKET_STOP is ignored for them.
+        self._basket_stop_override = None
+        self._basket_stop_default = getattr(self.strategy, "basket_stop", None)
 
         # Live snapshot the UI polls. Updated every loop.
         self.status = {
@@ -82,6 +89,8 @@ class TradingEngine:
             "trend_override": None,       # None = auto (manual trend from UI)
             "price_range": None,          # None = auto (manual entry band from UI)
             "paused": False,              # True = not opening new orders (UI PAUSE)
+            "basket_stop": getattr(self.strategy, "basket_stop", None),
+            "basket_stop_off": False,     # True = basket stop DISABLED (no cap)
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -100,7 +109,9 @@ class TradingEngine:
             "MAX_TRADES": eff.get("MAX_TRADES", config.MAX_TRADES),
             "GRID_STEP": eff.get("GRID_STEP", config.GRID_STEP),
             "PROFIT_TARGET": eff.get("PROFIT_TARGET", config.PROFIT_TARGET),
-            "BASKET_STOP": eff.get("BASKET_STOP", config.BASKET_STOP),
+            "BASKET_STOP": (None if isinstance(eff.get("BASKET_STOP"), (int, float))
+                            and eff.get("BASKET_STOP") <= -1e14
+                            else eff.get("BASKET_STOP", config.BASKET_STOP)),
             "TREND_MA_PERIOD": eff.get("TREND_MA_PERIOD", config.TREND_MA_PERIOD),
             "TREND_EMA_PERIOD": eff.get("TREND_EMA_PERIOD", config.TREND_EMA_PERIOD),
             "REENTRY_PULLBACK": eff.get("REENTRY_PULLBACK", config.REENTRY_PULLBACK),
@@ -155,6 +166,52 @@ class TradingEngine:
     def _read_paused(self):
         with self._ctl_lock:
             return self._paused
+
+    def set_basket_stop(self, value):
+        """Live-adjust the basket safety stop ($) WITHOUT a restart (applies to the
+        running basket on the next loop). Accepts:
+          None / "" / "default" / "reset"   -> use the strategy's built-in default
+          "off" / "none" / "remove" / "disable" -> DISABLE the stop (no cap!)
+          a number (e.g. -40)                -> use that $ stop."""
+        with self._ctl_lock:
+            if value is None:
+                self._basket_stop_override = None
+                return
+            s = str(value).strip().lower()
+            if s in ("", "default", "reset", "auto"):
+                self._basket_stop_override = None
+            elif s in ("off", "none", "remove", "disable", "disabled"):
+                self._basket_stop_override = "off"
+            else:
+                try:
+                    self._basket_stop_override = float(value)
+                except (TypeError, ValueError):
+                    pass            # ignore garbage; keep the current setting
+
+    def _read_basket_stop_override(self):
+        with self._ctl_lock:
+            return self._basket_stop_override
+
+    def _effective_basket_stop(self):
+        """(value_or_None, is_off): the stop shown on the UI. value None with
+        is_off False means 'using the strategy/config default of None'."""
+        ov = self._read_basket_stop_override()
+        if ov == "off":
+            return (None, True)
+        if ov is None:
+            return (self._basket_stop_default, False)
+        return (float(ov), False)
+
+    def _apply_basket_stop(self):
+        """Push the live override onto the strategy so evaluate() uses it this tick.
+        "off" sets an unreachable stop so the basket only ever closes on target."""
+        ov = self._read_basket_stop_override()
+        if ov == "off":
+            self.strategy.basket_stop = -1e15
+        elif ov is None:
+            self.strategy.basket_stop = self._basket_stop_default
+        else:
+            self.strategy.basket_stop = float(ov)
 
     def _read_trend_override(self):
         with self._ctl_lock:
@@ -350,6 +407,10 @@ class TradingEngine:
         trend_override = self._read_trend_override()
         price_range = self._read_price_range()
         paused = self._read_paused()
+        # Push any live basket-stop override onto the strategy BEFORE evaluate() so
+        # the running basket's stop is current this tick.
+        self._apply_basket_stop()
+        eff_bs, bs_off = self._effective_basket_stop()
 
         # Build the context (with banked profit + spacing anchor) and decide.
         ctx = Context(symbol, tick, positions, pnl, basket_dir, mt5c, config,
@@ -377,6 +438,8 @@ class TradingEngine:
             "trend_override": trend_override,
             "price_range": list(price_range) if price_range else None,
             "paused": paused,
+            "basket_stop": eff_bs,              # live effective stop ($), None if off/unset
+            "basket_stop_off": bs_off,          # True = stop DISABLED (no cap)
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables
         })

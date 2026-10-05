@@ -81,6 +81,21 @@ class GridBasketScalp(GridTrend):
     # tick — it "makes sure" the trend is real first. 1 = open immediately.
     confirm_checks = 3
 
+    # ENTRY BUFFER ($ past the MA/flip line). A new basket opens only once price is
+    # at least this far BEYOND the trend MA in the trend direction — i.e. not right
+    # at the crossover where a flip is one tick away. BUY needs price >= MA+buffer,
+    # SELL needs price <= MA-buffer; while price hugs the MA the bot stays flat and
+    # keeps watching (runs every loop, in parallel). 0 = off (open at the cross, as
+    # now). Skipped when a MANUAL trend override is set (you chose the side).
+    entry_buffer = 0.0
+
+    # MAX STRETCH ($ past the MA). Don't open a new basket when price is already
+    # MORE than this far beyond the MA in the trend direction — it's over-extended
+    # and likely to snap back (e.g. selling the very bottom of a sharp drop). With
+    # entry_buffer this forms an entry WINDOW: buffer <= distance <= max_stretch.
+    # 0 = off (no upper cap). Skipped under a manual override.
+    max_stretch = 0.0
+
     def __init__(self, config):
         super().__init__(config)
         self._confirm_dir = None     # direction currently being confirmed
@@ -124,6 +139,29 @@ class GridBasketScalp(GridTrend):
             if self._confirm_n < need:
                 return Decision.hold(
                     f"confirming {direction} trend {self._confirm_n}/{need}")
+            # Entry WINDOW relative to the MA (both skipped under a manual
+            # override, where you picked the side). `dist` = how far price is PAST
+            # the MA in the trend direction (negative = on the wrong side).
+            #   entry_buffer : minimum $ past the MA  -> don't open AT the crossover
+            #                  (flip-trap).
+            #   max_stretch  : maximum $ past the MA  -> don't open when price is
+            #                  over-extended / exhausted (e.g. selling the very
+            #                  bottom of a sharp drop), where it tends to snap back.
+            buf = getattr(self, "entry_buffer", 0.0) or 0.0
+            stretch = getattr(self, "max_stretch", 0.0) or 0.0
+            override = getattr(ctx, "trend_override", None) in ("BUY", "SELL")
+            if (buf or stretch) and not override:
+                ma = ctx.ma(self._p("trend_ma_period", "TREND_MA_PERIOD"), 0)
+                if ma is not None:
+                    dist = (ctx.mid - ma) if direction == "BUY" else (ma - ctx.mid)
+                    if buf and dist < buf:
+                        return Decision.hold(
+                            f"{direction} buffer: need ${buf:.1f} past MA "
+                            f"({ma:.2f}); dist ${dist:.1f}")
+                    if stretch and dist > stretch:
+                        return Decision.hold(
+                            f"{direction} over-extended: ${dist:.1f} past MA "
+                            f"({ma:.2f}) > ${stretch:.0f} cap")
             return Decision.open(direction, self.lot_for(1))
 
         # 3) Basket open -> clear the confirmation (the next flat period re-confirms),

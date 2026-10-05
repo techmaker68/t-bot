@@ -287,6 +287,9 @@ _OVERRIDABLE = {
     "trend_ma_period": _cast_int,
     "trend_ema_period": _cast_int,        # EMA200 strategy: EMA trend length in bars
     "reentry_pullback": _cast_nullable,   # EMA200 strategy: $ pullback before same-side re-entry (off = 0)
+    "entry_buffer": _cast_num,            # basket scalp: min $ past the MA before opening (0 = at the cross)
+    "max_stretch": _cast_num,             # basket scalp: max $ past the MA before opening (0 = no cap)
+    "confirm_checks": _cast_int,          # basket scalp: consecutive trend-agree checks before opening
     "max_trades": _cast_int,
     "range_period": _cast_int,
     "trail_start": _cast_nullable,        # trend_ride trailing arm (None = off)

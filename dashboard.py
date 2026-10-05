@@ -249,6 +249,14 @@ PAGE = """
       <button class="fbtn" id="mpause" onclick="pauseToggle()">⏸ PAUSE</button>
       <span id="pausecur" class="m" style="margin-left:6px">manual orders ignore the price range</span>
     </div>
+    <div class="mrow">
+      <span class="mlabel">Basket stop ($)</span>
+      <input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40">
+      <button class="fbtn" onclick="setBasketStop()">Set (live)</button>
+      <button class="fbtn" onclick="setBasketStop('default')">Default</button>
+      <button class="fbtn" style="border-color:var(--red);color:var(--red)" onclick="setBasketStop('off')">✕ Remove (off)</button>
+      <span id="bscur" class="m" style="margin-left:6px"></span>
+    </div>
   </div>
 </div>
 
@@ -488,6 +496,20 @@ function updateManual(st){
   document.getElementById('pausecur').textContent =
      paused ? 'PAUSED — no new orders (open basket still managed)'
             : 'manual orders ignore the price range';
+  const bc = document.getElementById('bscur');
+  if(st.basket_stop_off){ bc.innerHTML = '<span style="color:var(--red)">current: OFF — no stop (blow-up risk)</span>'; }
+  else if(st.basket_stop===null || st.basket_stop===undefined){ bc.textContent = 'current: strategy default'; }
+  else { bc.textContent = 'current: $'+Number(st.basket_stop).toFixed(2); }
+}
+async function setBasketStop(force){
+  let v = (force!==undefined) ? force : document.getElementById('bsval').value;
+  if(force===undefined && v===''){ alert('Enter a stop value (e.g. -40), or use Default / Remove.'); return; }
+  if(force==='off' && !confirm('Remove the basket stop? With NO stop a single runaway basket can wipe the account. Demo only — proceed?')) return;
+  const body = new URLSearchParams({value: String(v)});
+  const r = await (await fetch('/api/basket_stop',{method:'POST',body})).json();
+  if(!r.ok){ alert(r.msg||'failed'); return; }
+  if(force!==undefined) document.getElementById('bsval').value='';
+  refresh();
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
   'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','TRAIL_START','TRAIL_GIVEBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
@@ -1144,6 +1166,31 @@ def api_pause(mode):
         eng.set_paused(new)
         _log_sink(f"[UI] {'PAUSED — no new orders' if new else 'RESUMED — opening new orders'}.")
     return jsonify({"ok": True, "paused": new})
+
+
+@app.route("/api/basket_stop", methods=["POST"])
+def api_basket_stop():
+    """Live-adjust the basket safety stop ($) WITHOUT restarting the engine.
+    `value` (form/query): a number (e.g. -40), 'off'/'remove' to DISABLE the stop,
+    or ''/'default' to reset to the strategy's built-in default."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        raw = request.values.get("value", "")
+        eng.set_basket_stop(raw)
+        val, off = eng._effective_basket_stop()
+        if off:
+            _log_sink("[UI] Basket stop DISABLED — NO catastrophe cap (demo).")
+            disp = "OFF"
+        elif val is None:
+            _log_sink("[UI] Basket stop reset to strategy default.")
+            disp = "default"
+        else:
+            _log_sink(f"[UI] Basket stop set to ${val:.2f} (live).")
+            disp = f"${val:.2f}"
+    return jsonify({"ok": True, "basket_stop": val, "basket_stop_off": off,
+                    "display": disp})
 
 
 @app.route("/api/order/<side>", methods=["POST"])
