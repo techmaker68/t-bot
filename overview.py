@@ -236,9 +236,13 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
   .big{ padding:12px 18px; font-size:13px; }
   #startall{ border-color:var(--green); color:var(--green); }
   #killall{ border-color:var(--red); color:#fff; background:#5c1a1a; }
-  input,select{ background:#0e1116; color:var(--txt); border:1px solid var(--line);
+  input:not([type=radio]),select{ background:#0e1116; color:var(--txt); border:1px solid var(--line);
          border-radius:6px; padding:8px; width:90px; font-family:inherit; }
   select{ width:auto; }
+  .bsopt{ display:inline-flex; align-items:center; gap:5px; cursor:pointer;
+          padding:4px 10px; border:1px solid var(--line); border-radius:8px; }
+  .bsopt:hover{ border-color:var(--muted); }
+  .bsopt input[type=radio]{ width:auto; margin:0; accent-color:var(--blue); }
   .sub{ color:var(--muted); font-size:11px; margin:2px 0 8px; }
 </style></head><body><div class=wrap>
   <h1>XAU Bot — Fleet Overview</h1>
@@ -295,14 +299,11 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
     </div>
     <div class="btnrow" style="margin-top:8px; align-items:center">
       <span class="m">Basket stop (all):</span>
-      <input id="bsval" type="number" step="1" placeholder="$ e.g. -40" style="width:110px">
-      <button onclick="applyBasketStopAll('dollar')">Set $ stop</button>
-      <input id="bsprice" type="number" step="0.01" placeholder="price e.g. 4100" style="width:140px">
-      <button onclick="applyBasketStopAll('price')">Set price stop</button>
-      <button onclick="applyBasketStopAll('default')">Default</button>
-      <button style="border-color:var(--red);color:var(--red)" onclick="applyBasketStopAll('off')">✕ Remove (off)</button>
+      <label class="bsopt"><input type="radio" name="bsmode" value="hard" onchange="bsModeAll()"> $ Hard stop</label>
+      <label class="bsopt"><input type="radio" name="bsmode" value="price" onchange="bsModeAll()"> ◎ Price stop</label>
       <span id="bsfleet" class="m" style="margin-left:6px"></span>
     </div>
+    <div class="btnrow" id="bsopts" style="margin-top:6px; align-items:center"></div>
     <div class="sub" id="actnote"></div>
   </div>
 
@@ -418,6 +419,20 @@ async function refresh(){
       bsf.innerHTML = 'current: '+onl.map(r=>esc(r.name)+' '+(r.basket_stop_off?'<span class=r>'+esc(bsLabel(r))+'</span>':'<b>'+esc(bsLabel(r))+'</b>')).join(' · ');
     }
   }
+  // Pre-check the radio for the CURRENTLY-APPLIED fleet category (hard covers
+  // default/dollar/off; price is its own), until the user picks one.
+  const modes = [...new Set(onl.map(r=>r.basket_stop_mode||'default'))];
+  const fleetMode = modes.length===1 ? modes[0] : null;
+  const fleetRadio = fleetMode ? (fleetMode==='price' ? 'price' : 'hard') : null;
+  if(!bsTouchedAll && fleetRadio && fleetRadio!==curBsMode){
+    const rb=document.querySelector('input[name=bsmode][value="'+fleetRadio+'"]');
+    if(rb){ rb.checked=true; curBsMode=fleetRadio; renderBsOpts(fleetRadio); }
+  }
+  if(curBsMode===null){                 // first load / mixed: default to Hard stop
+    const m = fleetRadio || 'hard';
+    const rb=document.querySelector('input[name=bsmode][value="'+m+'"]'); if(rb) rb.checked=true;
+    curBsMode=m; renderBsOpts(m);
+  }
 }
 async function fleet(action, confirmMsg){
   if(confirmMsg && !confirm(confirmMsg)) return;
@@ -431,11 +446,22 @@ async function applyRangeAll(){
   const r = await (await fetch('/api/fleet/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi),{method:'POST'})).json();
   note('range', r.results); refresh();
 }
-async function applyBasketStopAll(mode){
+let bsTouchedAll=false, curBsMode=null;
+function bsSelectedMode(){ const r=document.querySelector('input[name=bsmode]:checked'); return r?r.value:'hard'; }
+function bsModeAll(){ bsTouchedAll=true; curBsMode=bsSelectedMode(); renderBsOpts(curBsMode); }
+function renderBsOpts(mode){        // mode = 'hard' | 'price'
+  const el=document.getElementById('bsopts');
+  if(mode==='price'){
+    el.innerHTML='<input id="bsprice" type="number" step="0.01" placeholder="price e.g. 4100" style="width:150px"> <span class="m">price level (BUY→below, SELL→above) →</span> <button onclick="applyBsAll(\\'price\\')">Apply to ALL</button>';
+  } else {
+    el.innerHTML='<input id="bsval" type="number" step="1" placeholder="$ e.g. -40" style="width:120px"> <span class="m">$ floating loss →</span> <button onclick="applyBsAll(\\'dollar\\')">Apply to ALL</button> <button onclick="applyBsAll(\\'default\\')">Default</button> <button style="border-color:var(--red);color:var(--red)" onclick="applyBsAll(\\'off\\')">✕ Remove (off)</button>';
+  }
+}
+async function applyBsAll(mode){    // mode = dollar | price | default | off
   let value='';
-  if(mode==='dollar'){ value=document.getElementById('bsval').value;
+  if(mode==='dollar'){ value=(document.getElementById('bsval')||{}).value||'';
     if(value===''){ alert('Enter a $ loss, e.g. -40'); return; } }
-  else if(mode==='price'){ value=document.getElementById('bsprice').value;
+  else if(mode==='price'){ value=(document.getElementById('bsprice')||{}).value||'';
     if(value===''){ alert('Enter a price level, e.g. 4100'); return; } }
   else if(mode==='off'){ if(!confirm('Remove the basket stop on EVERY instance? With NO stop a single runaway basket can wipe an account. Demo only — proceed?')) return; }
   const r = await (await fetch('/api/fleet/basket_stop?mode='+encodeURIComponent(mode)+'&value='+encodeURIComponent(String(value)),{method:'POST'})).json();

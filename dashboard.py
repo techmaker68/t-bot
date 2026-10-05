@@ -148,6 +148,11 @@ PAGE = """
          border:1px solid var(--line); background:#21262d; color:var(--txt);
          font-family:inherit; }
   #manual.disabled{ opacity:.45; pointer-events:none; }
+  .bsopt{ display:inline-flex; align-items:center; gap:5px; cursor:pointer;
+          padding:4px 10px; border:1px solid var(--line); border-radius:7px;
+          font-size:12px; font-weight:600; }
+  .bsopt:hover{ border-color:var(--muted); }
+  .bsopt input[type=radio]{ margin:0; accent-color:var(--blue); }
   .cfggrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
             gap:12px; }
   .cfggrid label{ display:flex; flex-direction:column; gap:4px; font-size:11px;
@@ -251,26 +256,11 @@ PAGE = """
     </div>
     <div class="mrow">
       <span class="mlabel">Basket stop</span>
-      <button class="fbtn" id="bsm-dollar" onclick="bsMode('dollar')">$ Dollar stop</button>
-      <button class="fbtn" id="bsm-price" onclick="bsMode('price')">◎ Price stop</button>
-      <button class="fbtn" id="bs-def" onclick="setBasketStop('default')">Default</button>
-      <button class="fbtn" id="bs-off" style="border-color:var(--red);color:var(--red)" onclick="setBasketStop('off')">✕ Remove (off)</button>
+      <label class="bsopt"><input type="radio" name="bsmode" value="hard" onchange="bsModeSel()"> $ Hard stop</label>
+      <label class="bsopt"><input type="radio" name="bsmode" value="price" onchange="bsModeSel()"> ◎ Price stop</label>
       <span id="bscur" class="m" style="margin-left:6px"></span>
     </div>
-    <div class="mrow" id="bsrow-dollar">
-      <span class="mlabel"></span>
-      <input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40">
-      <span class="m">$ loss →</span>
-      <button class="fbtn" onclick="setBasketStop('dollar')">Set $ stop (live)</button>
-      <span class="m" style="margin-left:6px">close the basket at this floating loss</span>
-    </div>
-    <div class="mrow" id="bsrow-price" style="display:none">
-      <span class="mlabel"></span>
-      <input class="minp" id="bsprice" type="number" step="0.01" placeholder="e.g. 4100">
-      <span class="m">price →</span>
-      <button class="fbtn" onclick="setBasketStop('price')">Set price stop (live)</button>
-      <span id="bspricehint" class="m" style="margin-left:6px"></span>
-    </div>
+    <div class="mrow" id="bsopts"></div>
   </div>
 </div>
 
@@ -510,44 +500,50 @@ function updateManual(st){
   document.getElementById('pausecur').textContent =
      paused ? 'PAUSED — no new orders (open basket still managed)'
             : 'manual orders ignore the price range';
-  const dolB=document.getElementById('bsm-dollar'), prB=document.getElementById('bsm-price'),
-        defB=document.getElementById('bs-def'), offB=document.getElementById('bs-off');
-  [dolB,prB,defB,offB].forEach(b=>b.classList.remove('active'));
+  // ---- basket stop: status + radio mode selector (pre-checked to the applied mode) ----
   const def = (st.basket_stop_default!==null && st.basket_stop_default!==undefined)
                 ? '$'+Number(st.basket_stop_default).toFixed(0) : 'config';
   const mode = st.basket_stop_mode || 'default';
   const bc = document.getElementById('bscur');
   if(mode==='off'){
-    offB.classList.add('active');
     bc.innerHTML = '<span style="color:var(--red);font-weight:700">● CURRENT: OFF — no safety stop (blow-up risk)</span> <span class=m>· default '+def+'</span>';
   } else if(mode==='price'){
-    prB.classList.add('active');
     const armed = st.basket_stop_price_armed;
     const warn = (armed===false) ? ' <span style="color:var(--red)">⚠ level is on the WINNING side — won\\'t trigger</span>' : '';
     bc.innerHTML = '<span style="color:var(--blue);font-weight:700">● CURRENT: PRICE stop @ '+Number(st.basket_stop_price).toFixed(2)+'</span>'+warn+' <span class=m>· $ stop disabled · default '+def+'</span>';
   } else if(mode==='dollar'){
-    dolB.classList.add('active');
     bc.innerHTML = '<span style="color:var(--amber);font-weight:700">● CURRENT: $'+Number(st.basket_stop).toFixed(2)+' (custom $)</span> <span class=m>· default '+def+'</span>';
   } else {
-    defB.classList.add('active');
     const cur = (st.basket_stop!==null && st.basket_stop!==undefined) ? '$'+Number(st.basket_stop).toFixed(2) : def;
     bc.innerHTML = '<span style="color:var(--green);font-weight:700">● CURRENT: '+cur+' (default $ stop)</span>';
   }
-  const bidNow = (st.bid!==null && st.bid!==undefined) ? Number(st.bid).toFixed(2) : '?';
-  document.getElementById('bspricehint').textContent = 'now '+bidNow+' · BUY basket → set BELOW · SELL basket → set ABOVE';
-  showStopRow(stopUiMode || (mode==='price' ? 'price' : 'dollar'));
+  // pre-check the applied category's radio (hard covers default/dollar/off; price
+  // is its own), render its options — until the user picks one.
+  const radioMode = (mode==='price') ? 'price' : 'hard';
+  if((!bsTouchedI && radioMode!==curBsModeI) || curBsModeI===null){
+    const rb=document.querySelector('input[name=bsmode][value="'+radioMode+'"]');
+    if(rb){ rb.checked=true; curBsModeI=radioMode; renderBsI(radioMode); }
+  }
+  const hint=document.getElementById('bspricehint');
+  if(hint){ const b=(st.bid!=null)?Number(st.bid).toFixed(2):'?';
+    hint.textContent='now '+b+' · BUY basket → set BELOW · SELL basket → set ABOVE'; }
 }
-let stopUiMode=null;
-function bsMode(m){ stopUiMode=m; showStopRow(m); }
-function showStopRow(m){
-  document.getElementById('bsrow-dollar').style.display = (m==='price') ? 'none' : '';
-  document.getElementById('bsrow-price').style.display  = (m==='price') ? '' : 'none';
+let bsTouchedI=false, curBsModeI=null;
+function bsSelI(){ const r=document.querySelector('input[name=bsmode]:checked'); return r?r.value:'hard'; }
+function bsModeSel(){ bsTouchedI=true; curBsModeI=bsSelI(); renderBsI(curBsModeI); }
+function renderBsI(mode){           // mode = 'hard' | 'price'
+  const el=document.getElementById('bsopts');
+  if(mode==='price'){
+    el.innerHTML='<span class="mlabel"></span><input class="minp" id="bsprice" type="number" step="0.01" placeholder="e.g. 4100" onfocus="bsTouchedI=true"> <span class="m">price →</span> <button class="fbtn" onclick="applyBsI(\\'price\\')">Set (live)</button> <span id="bspricehint" class="m"></span>';
+  } else {
+    el.innerHTML='<span class="mlabel"></span><input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40" onfocus="bsTouchedI=true"> <span class="m">$ loss →</span> <button class="fbtn" onclick="applyBsI(\\'dollar\\')">Set (live)</button> <button class="fbtn" onclick="applyBsI(\\'default\\')">Default</button> <button class="fbtn" style="border-color:var(--red);color:var(--red)" onclick="applyBsI(\\'off\\')">✕ Remove (off)</button>';
+  }
 }
-async function setBasketStop(mode){
+async function applyBsI(mode){      // mode = dollar | price | default | off
   let value='';
-  if(mode==='dollar'){ value=document.getElementById('bsval').value;
+  if(mode==='dollar'){ value=(document.getElementById('bsval')||{}).value||'';
     if(value===''){ alert('Enter a $ loss amount, e.g. -40'); return; } }
-  else if(mode==='price'){ value=document.getElementById('bsprice').value;
+  else if(mode==='price'){ value=(document.getElementById('bsprice')||{}).value||'';
     if(value===''){ alert('Enter a price level, e.g. 4100'); return; } }
   else if(mode==='off'){ if(!confirm('Remove the basket stop? With NO stop a single runaway basket can wipe the account. Demo only — proceed?')) return; }
   const r = await (await fetch('/api/basket_stop',{method:'POST',body:new URLSearchParams({mode, value})})).json();
