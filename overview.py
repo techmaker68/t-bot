@@ -101,6 +101,8 @@ def fleet_status():
             "trend_override": st.get("trend_override"),
             "basket_stop": st.get("basket_stop"),    # live effective stop ($), None=default/off
             "basket_stop_off": st.get("basket_stop_off"),
+            "basket_stop_default": st.get("basket_stop_default"),
+            "basket_stop_overridden": st.get("basket_stop_overridden"),
             "last_action": st.get("last_action"),
         }
 
@@ -262,6 +264,7 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <button onclick="applyBasketStopAll()">Set (live)</button>
       <button onclick="applyBasketStopAll('default')">Default</button>
       <button style="border-color:var(--red);color:var(--red)" onclick="applyBasketStopAll('off')">✕ Remove (off)</button>
+      <span id="bsfleet" class="m" style="margin-left:6px"></span>
     </div>
     <div class="sub" id="actnote"></div>
   </div>
@@ -281,6 +284,17 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 function money(x){ if(x===null||x===undefined) return '—';
   const n=Number(x); const c=n>=0?'g':'r'; return '<span class="'+c+'">'+(n>=0?'+':'')+n.toFixed(2)+'</span>'; }
 function esc(x){ return (x==null?'':String(x)).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function bsLabel(r){   // short text status of one instance's basket stop
+  if(r.basket_stop_off) return 'OFF';
+  const v = r.basket_stop!=null ? '$'+Number(r.basket_stop).toFixed(0) : 'config';
+  return r.basket_stop_overridden ? v+' (custom)' : v+' (def)';
+}
+function stopCell(r){  // table cell version, colour-coded
+  if(r.basket_stop_off) return '<span class=r title="no safety stop — blow-up risk">OFF ⚠</span>';
+  const v = r.basket_stop!=null ? '$'+Number(r.basket_stop).toFixed(0) : '—';
+  if(r.basket_stop_overridden) return '<span class=a>'+v+' <span style="font-size:9px">custom</span></span>';
+  return v+' <span class=m style="font-size:9px">def</span>';
+}
 async function refresh(){
   let d; try{ d=await (await fetch('/api/fleet/status')).json(); }catch(e){ return; }
   // Prominent fleet STATUS banner: RUNNING green, PAUSED amber, STOPPED muted.
@@ -333,12 +347,26 @@ async function refresh(){
       + '<td>'+side+'</td>'
       + '<td><b>'+money(r.net_pnl)+'</b></td>'
       + '<td>'+money(r.basket_pnl)+'</td>'
-      + '<td>'+(r.basket_stop_off ? '<span class=r>OFF</span>' : (r.basket_stop!=null ? ('$'+Number(r.basket_stop).toFixed(0)) : '<span class=m>def</span>'))+'</td>'
+      + '<td>'+stopCell(r)+'</td>'
       + '<td>'+(r.equity!=null?Number(r.equity).toFixed(2):'—')+'</td>'
       + '<td class=m>'+esc(r.last_action||'')+'</td>'
       + '</tr>';
   });
   document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=12 class=m>no instances in instances.json</td></tr>';
+  // Fleet basket-stop summary: one line if all instances agree, else per-instance.
+  const onl = d.instances.filter(r=>r.online);
+  const bsf = document.getElementById('bsfleet');
+  if(!onl.length){ bsf.textContent=''; }
+  else {
+    const labels = onl.map(bsLabel);
+    const allSame = labels.every(l=>l===labels[0]);
+    const anyOff = onl.some(r=>r.basket_stop_off);
+    if(allSame){
+      bsf.innerHTML = 'current (all): <b '+(anyOff?'class=r':'')+'>'+esc(labels[0])+'</b>'+(anyOff?' ⚠ no stop':'');
+    } else {
+      bsf.innerHTML = 'current: '+onl.map(r=>esc(r.name)+' '+(r.basket_stop_off?'<span class=r>'+esc(bsLabel(r))+'</span>':'<b>'+esc(bsLabel(r))+'</b>')).join(' · ');
+    }
+  }
 }
 async function fleet(action, confirmMsg){
   if(confirmMsg && !confirm(confirmMsg)) return;

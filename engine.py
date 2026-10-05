@@ -91,6 +91,8 @@ class TradingEngine:
             "paused": False,              # True = not opening new orders (UI PAUSE)
             "basket_stop": getattr(self.strategy, "basket_stop", None),
             "basket_stop_off": False,     # True = basket stop DISABLED (no cap)
+            "basket_stop_default": self._basket_stop_default,  # strategy's built-in stop
+            "basket_stop_overridden": False,  # True = user set a live value/off (not default)
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -440,6 +442,8 @@ class TradingEngine:
             "paused": paused,
             "basket_stop": eff_bs,              # live effective stop ($), None if off/unset
             "basket_stop_off": bs_off,          # True = stop DISABLED (no cap)
+            "basket_stop_default": self._basket_stop_default,       # strategy's built-in stop
+            "basket_stop_overridden": self._read_basket_stop_override() is not None,
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables
         })

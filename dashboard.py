@@ -252,9 +252,9 @@ PAGE = """
     <div class="mrow">
       <span class="mlabel">Basket stop ($)</span>
       <input class="minp" id="bsval" type="number" step="1" max="0" placeholder="e.g. -40">
-      <button class="fbtn" onclick="setBasketStop()">Set (live)</button>
-      <button class="fbtn" onclick="setBasketStop('default')">Default</button>
-      <button class="fbtn" style="border-color:var(--red);color:var(--red)" onclick="setBasketStop('off')">✕ Remove (off)</button>
+      <button class="fbtn" id="bs-set" onclick="setBasketStop()">Set (live)</button>
+      <button class="fbtn" id="bs-def" onclick="setBasketStop('default')">Default</button>
+      <button class="fbtn" id="bs-off" style="border-color:var(--red);color:var(--red)" onclick="setBasketStop('off')">✕ Remove (off)</button>
       <span id="bscur" class="m" style="margin-left:6px"></span>
     </div>
   </div>
@@ -497,9 +497,21 @@ function updateManual(st){
      paused ? 'PAUSED — no new orders (open basket still managed)'
             : 'manual orders ignore the price range';
   const bc = document.getElementById('bscur');
-  if(st.basket_stop_off){ bc.innerHTML = '<span style="color:var(--red)">current: OFF — no stop (blow-up risk)</span>'; }
-  else if(st.basket_stop===null || st.basket_stop===undefined){ bc.textContent = 'current: strategy default'; }
-  else { bc.textContent = 'current: $'+Number(st.basket_stop).toFixed(2); }
+  const setB=document.getElementById('bs-set'), defB=document.getElementById('bs-def'), offB=document.getElementById('bs-off');
+  setB.classList.remove('active'); defB.classList.remove('active'); offB.classList.remove('active');
+  const def = (st.basket_stop_default!==null && st.basket_stop_default!==undefined)
+                ? '$'+Number(st.basket_stop_default).toFixed(0) : 'config';
+  if(st.basket_stop_off){
+    bc.innerHTML = '<span style="color:var(--red);font-weight:700">● CURRENT: OFF — no safety stop (blow-up risk)</span> <span class=m>· default '+def+'</span>';
+    offB.classList.add('active');
+  } else if(st.basket_stop_overridden){
+    bc.innerHTML = '<span style="color:var(--amber);font-weight:700">● CURRENT: $'+Number(st.basket_stop).toFixed(2)+' (custom)</span> <span class=m>· default '+def+'</span>';
+    setB.classList.add('active');
+  } else {
+    const cur = (st.basket_stop!==null && st.basket_stop!==undefined) ? '$'+Number(st.basket_stop).toFixed(2) : def;
+    bc.innerHTML = '<span style="color:var(--green);font-weight:700">● CURRENT: '+cur+' (default)</span>';
+    defB.classList.add('active');
+  }
 }
 async function setBasketStop(force){
   let v = (force!==undefined) ? force : document.getElementById('bsval').value;
