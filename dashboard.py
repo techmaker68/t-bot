@@ -1205,6 +1205,30 @@ def api_basket_stop():
                     "display": disp})
 
 
+@app.route("/api/strategy", methods=["POST"])
+def api_strategy():
+    """Change the active STRATEGY fleet-friendly: persist to settings.json and
+    restart the engine so it takes effect (STRATEGY is a restart-only setting —
+    this closes any open basket, like the Config tab). `value` from form/query."""
+    key = (request.values.get("value", "") or "").strip()
+    known = {s["key"] for s in strategies.list_strategies()}
+    if key not in known:
+        return jsonify({"ok": False, "msg": f"unknown strategy {key!r}"})
+    try:
+        clean = config.apply_settings({"STRATEGY": key}, persist=True)
+    except ValueError as e:
+        return jsonify({"ok": False, "msg": str(e)})
+    _log_sink(f"[UI] Strategy set to {key} (persisted).")
+    restarted, restart_error = True, None
+    if _is_running():
+        _log_sink("[UI] Restarting engine to apply new strategy...")
+        restarted, restart_error = _restart_engine()
+        _log_sink("[UI] Engine restarted; new strategy live." if restarted
+                  else f"[UI] Restart FAILED: {restart_error}")
+    return jsonify({"ok": restarted, "strategy": key, "applied": clean,
+                    "restarted": restarted, "restart_error": restart_error})
+
+
 @app.route("/api/order/<side>", methods=["POST"])
 def api_order(side):
     """Open a market order instantly (buy|sell); ignores the price range."""

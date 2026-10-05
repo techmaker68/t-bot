@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, Response, request, jsonify
 
 import config
+import strategies
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTANCES_FILE = os.path.join(HERE, "instances.json")
@@ -72,6 +73,12 @@ def _call(port, path, method="GET", timeout=4):
         return {"_error": str(e)}
 
 
+@app.route("/api/strategies")
+def fleet_strategies():
+    """Strategy list for the overview's fleet strategy picker."""
+    return jsonify({"strategies": strategies.list_strategies()})
+
+
 # -- aggregate status --------------------------------------------------------
 @app.route("/api/fleet/status")
 def fleet_status():
@@ -91,6 +98,7 @@ def fleet_status():
             "is_demo": st.get("is_demo"),
             "symbol": st.get("symbol"),
             "strategy": (st.get("strategy") or {}).get("name"),
+            "strategy_key": (st.get("strategy") or {}).get("key"),
             "balance": st.get("balance"),
             "equity": st.get("equity"),
             "basket_count": st.get("basket_count"),
@@ -125,10 +133,19 @@ def fleet_status():
     states = {_row_state(r) for r in rows if r.get("online")}
     fleet_state = (states.pop() if len(states) == 1 else ("MIXED" if states else None))
 
+    # Fleet strategy across ONLINE instances: one shared name if they agree, else
+    # "MIXED"; None if nothing is online.
+    skeys = {r.get("strategy_key") for r in rows if r.get("online") and r.get("strategy_key")}
+    snames = {r.get("strategy") for r in rows if r.get("online") and r.get("strategy")}
+    fleet_strategy_key = (next(iter(skeys)) if len(skeys) == 1 else ("MIXED" if skeys else None))
+    fleet_strategy = (next(iter(snames)) if len(snames) == 1 else ("MIXED" if snames else None))
+
     return jsonify({"instances": rows, "total_pnl": round(tot_pnl, 2),
                     "total_net": round(tot_net, 2),
                     "total_equity": round(tot_eq, 2), "fleet_trend": fleet_trend,
                     "fleet_state": fleet_state,
+                    "fleet_strategy": fleet_strategy,
+                    "fleet_strategy_key": fleet_strategy_key,
                     "running": n_run, "count": len(rows)})
 
 
@@ -161,6 +178,12 @@ def fleet_action(action):
         val = request.values.get("value", "")
         path = f"/api/basket_stop?value={urllib.parse.quote(val)}"
         method = "POST"
+    elif action == "strategy":
+        val = request.values.get("value", "")
+        if not val:
+            return jsonify({"ok": False, "msg": "need a strategy"})
+        path = f"/api/strategy?value={urllib.parse.quote(val)}"
+        method = "POST"
     else:
         spec = _ACTIONS.get(action)
         if spec is None:
@@ -168,9 +191,10 @@ def fleet_action(action):
         path, method = spec
 
     insts = _instances()
+    to = 40 if action == "strategy" else 8   # a strategy change restarts the engine
 
     def one(it):
-        r = _call(it["port"], path, method=method, timeout=8)
+        r = _call(it["port"], path, method=method, timeout=to)
         return it["name"], ("ok" if "_error" not in r and r.get("ok", True)
                             else (r.get("_error") or r.get("msg") or "failed"))
 
@@ -208,8 +232,9 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
   .big{ padding:12px 18px; font-size:13px; }
   #startall{ border-color:var(--green); color:var(--green); }
   #killall{ border-color:var(--red); color:#fff; background:#5c1a1a; }
-  input{ background:#0e1116; color:var(--txt); border:1px solid var(--line);
+  input,select{ background:#0e1116; color:var(--txt); border:1px solid var(--line);
          border-radius:6px; padding:8px; width:90px; font-family:inherit; }
+  select{ width:auto; }
   .sub{ color:var(--muted); font-size:11px; margin:2px 0 8px; }
 </style></head><body><div class=wrap>
   <h1>XAU Bot — Fleet Overview</h1>
@@ -241,6 +266,12 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <button id="killall" class="big" onclick="fleet('stop','KILL ALL — stop every instance and CLOSE ALL trades?')">■ KILL ALL (stop &amp; close)</button>
       <button id="pauseall" class="big" onclick="fleet('pause_on','Pause ALL (no new orders)?')">⏸ PAUSE ALL</button>
       <button id="resumeall" class="big" style="border-color:var(--green);color:var(--green)" onclick="fleet('pause_off','Resume ALL?')">▶ RESUME ALL</button>
+    </div>
+    <div class="btnrow" style="margin-top:12px; align-items:center">
+      <span class="m">Strategy (all):</span>
+      <select id="stratsel" style="min-width:230px"></select>
+      <button onclick="applyStrategyAll()">Apply to ALL (restarts)</button>
+      <span id="stratcur" class="m" style="margin-left:6px"></span>
     </div>
     <div class="sub" style="margin-top:12px">Manual — all instances</div>
     <div class="btnrow">
@@ -325,6 +356,16 @@ async function refresh(){
   else if(ft==='SELL'){ tb.textContent='▼ SELL'; tb.style.color='var(--red)'; }
   else if(ft==='MIXED'){ tb.textContent='MIXED'; tb.style.color='var(--amber)'; }
   else { tb.textContent='— (none running)'; tb.style.color='var(--muted)'; }
+  // Current live strategy across the fleet + keep the picker in sync (unless the
+  // user is actively choosing).
+  const sc = document.getElementById('stratcur');
+  if(d.fleet_strategy==='MIXED'){ sc.innerHTML = '<span class="a">live: MIXED — instances differ</span>'; }
+  else if(d.fleet_strategy){ sc.innerHTML = 'live: <b class="b">'+esc(d.fleet_strategy)+'</b>'; }
+  else { sc.textContent = 'live: — (none running)'; }
+  const ssel = document.getElementById('stratsel');
+  if(d.fleet_strategy_key && d.fleet_strategy_key!=='MIXED' && document.activeElement!==ssel && ssel.options.length){
+    ssel.value = d.fleet_strategy_key;
+  }
   document.getElementById('totnet').innerHTML = money(d.total_net);
   document.getElementById('totpnl').innerHTML = money(d.total_pnl);
   document.getElementById('toteq').textContent = (d.total_equity||0).toFixed(2);
@@ -388,11 +429,27 @@ async function applyBasketStopAll(force){
   if(force!==undefined) document.getElementById('bsval').value='';
   note('basket_stop', r.results); refresh();
 }
+async function loadStrats(){
+  try{
+    const d = await (await fetch('/api/strategies')).json();
+    const sel = document.getElementById('stratsel');
+    sel.innerHTML = (d.strategies||[]).map(s=>'<option value="'+esc(s.key)+'">'+esc(s.name)+'</option>').join('');
+  }catch(e){}
+}
+async function applyStrategyAll(){
+  const sel = document.getElementById('stratsel');
+  const key = sel.value, name = (sel.options[sel.selectedIndex]||{}).text || key;
+  if(!key){ alert('Pick a strategy first.'); return; }
+  if(!confirm('Switch EVERY instance to "'+name+'"?\\n\\nThis RESTARTS each engine and CLOSES any open basket. Running instances restart with the new strategy; stopped ones will use it on next start.')) return;
+  document.getElementById('actnote').textContent = 'strategy → applying "'+name+'" (restarting engines, may take a few seconds)…';
+  const r = await (await fetch('/api/fleet/strategy?value='+encodeURIComponent(key),{method:'POST'})).json();
+  note('strategy', r.results); refresh();
+}
 function note(action, results){
   const parts = Object.entries(results||{}).map(([k,v])=>k+': '+v);
   document.getElementById('actnote').textContent = action+' → '+(parts.join('   ')||'no instances');
 }
-refresh(); setInterval(refresh, 2000);
+loadStrats(); refresh(); setInterval(refresh, 2000);
 </script></body></html>"""
 
 
