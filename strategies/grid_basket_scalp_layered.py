@@ -125,14 +125,24 @@ class GridBasketScalpLayered(GridBasketScalp):
             self._reset_recovery()
             return Decision.close("parked-recovered")
 
-        # Recovery sub-basket cycle: fill -> harvest at +target -> reopen.
+        # Recovery sub-basket cycle: BURST-fill -> harvest at +target -> reopen.
+        # Hard cap on TOTAL concurrent legs (parked + recovery) — never exceeded,
+        # even on a restart that re-adopts an oversized basket.
+        max_trades = self._p("max_trades", "MAX_TRADES")
+        cap = max_trades + int(self.recovery_legs)
         if recov:
             if recov_pnl >= self._t_recovery():
                 self._closing_recovery = True
                 return Decision.close_one(recov[0].ticket, "recovery scalp +")
-            if len(recov) < self.recovery_legs:
-                return Decision.add(direction, self.lot_for(ctx.count + 1))
+            # top up any legs the burst under-filled (respecting the hard cap)
+            want = min(int(self.recovery_legs) - len(recov), cap - ctx.count)
+            if want > 0:
+                return Decision.add(direction, self.lot_for(ctx.count + 1),
+                                    burst=want)
             return Decision.hold(
                 f"parked {parked_pnl:+.0f} / recovery riding {recov_pnl:+.1f}")
-        # No recovery legs open -> start a fresh recovery burst.
-        return Decision.add(direction, self.lot_for(ctx.count + 1))
+        # No recovery legs open -> start a fresh recovery BURST (all legs at once).
+        want = min(int(self.recovery_legs), cap - ctx.count)
+        if want <= 0:
+            return Decision.hold(f"parked {parked_pnl:+.0f} (leg cap {cap} reached)")
+        return Decision.add(direction, self.lot_for(ctx.count + 1), burst=want)

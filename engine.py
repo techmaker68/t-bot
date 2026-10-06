@@ -575,6 +575,16 @@ class TradingEngine:
             if is_hedge:
                 self._round_hedged = True
             self._last_action_price = mid
+            # BURST ADD (opt-in): a strategy may set Decision.add(..., burst=N) to
+            # open several same-side legs in THIS one cycle (e.g. a recovery
+            # sub-basket), so they appear together instead of one per loop. This
+            # also avoids the per-loop count race that can over-fill. Best-effort.
+            burst = int(getattr(decision, "burst", 0) or 0)
+            for i in range(max(0, burst - 1)):
+                if not self._open(symbol, decision.direction,
+                                  f"burst add #{len(positions)+2+i}", decision.lot):
+                    break
+                self._round_opened += 1
         elif decision.kind == Decision.CLOSE_ONE:
             self._harvest_one(positions, decision.ticket, decision.note)
             self._last_action_price = mid
