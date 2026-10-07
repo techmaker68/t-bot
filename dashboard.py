@@ -199,6 +199,18 @@ PAGE = """
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
+    <div id="recovbox" style="display:none;border-top:1px solid var(--line);margin-top:8px;padding-top:8px">
+      <div style="color:var(--amber);font-weight:700;font-size:11px;letter-spacing:.05em;margin-bottom:5px">⚑ RECOVERY MODE — parked basket + live scalps</div>
+      <div class="kv"><span>Parked (stuck)</span><b id="rv_parked">—</b></div>
+      <div class="kv"><span>Recovery scalp</span><b id="rv_recov">—</b></div>
+      <div class="kv"><span>Banked this episode</span><b id="rv_banked">—</b></div>
+      <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+        <button id="addrecov" onclick="addRecoveryLeg()"
+          style="font-size:12px;padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer">
+          + Add recovery leg</button>
+        <span class="m" id="addrecov_hint" style="font-size:11px"></span>
+      </div>
+    </div>
   </div>
   <div class="panel">
     <h2>Market &amp; account</h2>
@@ -468,6 +480,29 @@ function manualOrder(side){
 function closeBasket(){
   if(confirm('Close the current basket now? (engine keeps running)'))
     post('/api/close');
+}
+// Manually inject ONE more same-direction recovery scalp leg. The running
+// layered strategy adopts any non-parked leg into the recovery group, so this
+// just opens a leg in the basket's direction. Soft ceiling guards against
+// averaging deep into a loser on a live account (bypasses the strategy's cap).
+const RECOVERY_LEG_CEIL = 16;
+function addRecoveryLeg(){
+  const btn = document.getElementById('addrecov');
+  const dir = btn.dataset.dir || '';
+  const count = Number(btn.dataset.count || 0);
+  if(!dir){ alert('No active basket direction — nothing to add to.'); return; }
+  if(count >= RECOVERY_LEG_CEIL){
+    alert('Leg ceiling reached ('+count+'/'+RECOVERY_LEG_CEIL+').\\n\\n'
+      +'Not adding more — beyond this you are averaging deep into a loser and '
+      +'only the catastrophe stop remains.');
+    return;
+  }
+  if(confirm('Add one '+dir+' recovery leg?\\n\\n'
+      +'Legs: '+count+' → '+(count+1)+'  (ceiling '+RECOVERY_LEG_CEIL+')\\n\\n'
+      +'This opens a same-direction leg into the LOSING side. Each extra leg '
+      +'deepens the hole if price keeps running against the basket. One-shot — '
+      +'the group still closes together at +$'+ (document.getElementById('tp').textContent||'2').replace(/[^0-9.]/g,'') +'.'))
+    post('/api/order/'+dir.toLowerCase());
 }
 function pauseToggle(){ post('/api/pause/toggle'); }
 let rangeFocused=false;   // don't overwrite the inputs while the user types
@@ -767,6 +802,28 @@ async function refresh(){
   document.getElementById('side').textContent =
      (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
   document.getElementById('action').textContent = st.last_action || 'idle';
+  // Recovery breakdown (layered strategy): show parked vs live recovery scalps.
+  const ui = st.strategy_ui || {};
+  const rb = document.getElementById('recovbox');
+  if(ui.recovery_active){
+    rb.style.display='';
+    const mny=(x)=>{const n=Number(x||0); return '<span class="'+(n>=0?'g':'r')+'">'+(n>=0?'+$':'-$')+Math.abs(n).toFixed(2)+'</span>';};
+    document.getElementById('rv_parked').innerHTML =
+       ui.parked_count+' legs · '+mny(ui.parked_pnl)+' <span class=m>/ closes at +$'+ui.parked_target+'</span>';
+    document.getElementById('rv_recov').innerHTML =
+       ui.recovery_count+' legs · '+mny(ui.recovery_pnl)+' <span class=m>/ scalps at +$'+ui.recovery_target+'</span>';
+    document.getElementById('rv_banked').innerHTML = mny(ui.recovery_banked);
+    const arb = document.getElementById('addrecov');
+    const cnt = Number(st.basket_count || 0);
+    arb.dataset.dir = st.basket_direction || '';
+    arb.dataset.count = cnt;
+    const atCeil = cnt >= RECOVERY_LEG_CEIL;
+    arb.disabled = atCeil;
+    arb.style.opacity = atCeil ? '.45' : '1';
+    arb.style.cursor = atCeil ? 'not-allowed' : 'pointer';
+    document.getElementById('addrecov_hint').textContent =
+       atCeil ? ('ceiling '+RECOVERY_LEG_CEIL+' reached') : (cnt+' / '+RECOVERY_LEG_CEIL+' legs');
+  } else { rb.style.display='none'; }
   document.getElementById('symbol').textContent = st.symbol || '—';
   document.getElementById('px').textContent =
      (st.bid!=null)? (st.bid+' / '+st.ask) : '—';

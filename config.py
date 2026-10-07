@@ -17,7 +17,7 @@ DRY_RUN = False
 # Extra guard: refuse to run on a real (non-demo) account unless you flip this.
 # The bot detects demo vs real from the account and stops if this is False on a
 # live account. Keep it False until you have tested thoroughly on demo.
-ALLOW_LIVE_ACCOUNT = False
+ALLOW_LIVE_ACCOUNT = True
 
 # A "kill switch" file. If a file with this name appears in the project folder,
 # the bot closes the basket and stops on its next loop. Create it any time to

@@ -26,11 +26,18 @@ WHY IT CAN HELP (and the honest danger)
   It does not beat a trend; it just converts dead waiting-time into scalps and caps
   the damage. Demo only, fixed 0.01 lot.
 
+The recovery grouping is PERSISTED (data/<instance>/layered_state.json) so a
+restart mid-episode re-adopts the parked/recovery split instead of orphaning it.
+Recovery legs burst OPEN and burst CLOSE (all at once), capped at a hard total.
+
 CONFIG (strategy defaults; sweepable from the Backtest tab)
-  recovery_trigger (-$60 to PARK + start recovering), recovery_legs (6),
-  recovery_target / parked_target (None -> profit_target), max_trades,
-  basket_stop (wide catastrophe, MUST be looser than recovery_trigger).
+  recovery_trigger, recovery_legs, recovery_target / parked_target
+  (None -> profit_target), max_trades, basket_stop (wide catastrophe, MUST be
+  looser than recovery_trigger).
 """
+
+import os
+import json
 
 from .grid_basket_scalp import GridBasketScalp
 from .base import Decision
@@ -59,11 +66,65 @@ class GridBasketScalpLayered(GridBasketScalp):
         self._in_recovery = False      # True once a basket has been parked
         self._parked = set()           # tickets of the parked (stuck) group
         self._closing_recovery = False # latch: finish closing the recovery group
+        # Recovery state is persisted so a RESTART mid-episode resumes correctly
+        # (otherwise the parked/recovery grouping is lost and the recovery profit
+        # is never harvested). Loaded now; reconciled against live positions on the
+        # first evaluate().
+        self._pending_state = self._load_state()
+        self._restored = False
+
+    # -- restart-safe state persistence -------------------------------------
+    def _state_path(self):
+        ddir = getattr(self.config, "DATA_DIR", None) or "data"
+        return os.path.join(ddir, "layered_state.json")
+
+    def _load_state(self):
+        try:
+            with open(self._state_path(), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _save_state(self):
+        try:
+            os.makedirs(os.path.dirname(self._state_path()), exist_ok=True)
+            with open(self._state_path(), "w", encoding="utf-8") as f:
+                json.dump({"in_recovery": self._in_recovery,
+                           "parked": sorted(self._parked)}, f)
+        except OSError:
+            pass                        # persistence is best-effort, never fatal
+
+    def _restore_from(self, ctx):
+        """On the first tick after a restart, re-adopt an in-flight recovery episode
+        so the parked/recovery grouping survives restarts."""
+        st = self._pending_state
+        self._pending_state = None
+        # Preferred: a saved state file — keep the parked tickets still open.
+        if st and st.get("in_recovery"):
+            live = {p.ticket for p in ctx.positions}
+            keep = {int(t) for t in (st.get("parked") or []) if int(t) in live}
+            if keep:
+                self._parked = keep
+                self._in_recovery = True
+                return
+        # Fallback: no valid saved state but an OVERSIZED basket is already open
+        # (first deploy of persistence onto an in-flight episode, or a state file
+        # lost). Infer the grouping: the OLDEST max_trades legs are the parked
+        # basket, the rest are the recovery group. (For this strategy a basket only
+        # exceeds max_trades during recovery, so this is safe.)
+        max_trades = self._p("max_trades", "MAX_TRADES")
+        if len(ctx.positions) > max_trades:
+            by_age = sorted(ctx.positions,
+                            key=lambda p: (getattr(p, "time", 0) or 0, p.ticket))
+            self._parked = set(p.ticket for p in by_age[:max_trades])
+            self._in_recovery = True
+            self._save_state()
 
     def _reset_recovery(self):
         self._in_recovery = False
         self._parked = set()
         self._closing_recovery = False
+        self._save_state()
 
     def _t_recovery(self):
         v = getattr(self, "recovery_target", None)
@@ -73,7 +134,31 @@ class GridBasketScalpLayered(GridBasketScalp):
         v = getattr(self, "parked_target", None)
         return v if v is not None else self._p("profit_target", "PROFIT_TARGET")
 
+    def ui_state(self, ctx):
+        """Live parked-vs-recovery breakdown for the dashboard, so the recovery
+        scalps are visible while the stuck basket is still parked."""
+        if not self._in_recovery or ctx.count == 0:
+            return {"recovery_active": False}
+        parked = [p for p in ctx.positions if p.ticket in self._parked]
+        recov = [p for p in ctx.positions if p.ticket not in self._parked]
+        return {
+            "recovery_active": True,
+            "parked_count": len(parked),
+            "parked_pnl": round(sum(p.profit for p in parked), 2),
+            "parked_target": round(self._t_parked(), 2),
+            "recovery_count": len(recov),
+            "recovery_pnl": round(sum(p.profit for p in recov), 2),
+            "recovery_target": round(self._t_recovery(), 2),
+            "recovery_banked": round(getattr(ctx, "realized", 0.0) or 0.0, 2),
+        }
+
     def evaluate(self, ctx):
+        # First tick after a (re)start: re-adopt any saved recovery episode so the
+        # parked/recovery grouping survives restarts.
+        if not self._restored:
+            self._restored = True
+            self._restore_from(ctx)
+
         # Flat -> no recovery context; open normally (confirm / window / burst).
         if ctx.count == 0:
             self._reset_recovery()
@@ -87,11 +172,12 @@ class GridBasketScalpLayered(GridBasketScalp):
             self._reset_recovery()
             return Decision.close("stop")
 
-        # 2) Finish closing the recovery group once decided (one leg per tick).
+        # 2) Finish closing the recovery group once decided — BURST (all at once).
+        #    Retries any stragglers next tick if a close didn't fill.
         if self._closing_recovery:
             recov = [p for p in ctx.positions if p.ticket not in self._parked]
             if recov:
-                return Decision.close_one(recov[0].ticket, "recovery scalp +")
+                return Decision.close_many([p.ticket for p in recov], "recovery scalp +")
             self._closing_recovery = False     # recovery group flat -> reopen next
 
         # 3) NORMAL mode: close whole basket at target; PARK it if it sinks.
@@ -101,6 +187,7 @@ class GridBasketScalpLayered(GridBasketScalp):
             if ctx.pnl <= self.recovery_trigger:
                 self._in_recovery = True
                 self._parked = set(p.ticket for p in ctx.positions)
+                self._save_state()      # persist so a restart resumes this episode
                 # fall through into recovery handling this same tick
             else:
                 # normal top-up of the first basket (parent fills to max_trades)
@@ -120,7 +207,8 @@ class GridBasketScalpLayered(GridBasketScalp):
         recov_pnl = sum(p.profit for p in recov)
         direction = ctx.direction
 
-        # Parked basket has recovered -> close EVERYTHING green, end the episode.
+        # Parked basket has recovered (price returned to its level) -> close
+        # EVERYTHING green and end the episode. Banked scalps are a bonus on top.
         if parked_pnl >= self._t_parked():
             self._reset_recovery()
             return Decision.close("parked-recovered")
@@ -133,7 +221,7 @@ class GridBasketScalpLayered(GridBasketScalp):
         if recov:
             if recov_pnl >= self._t_recovery():
                 self._closing_recovery = True
-                return Decision.close_one(recov[0].ticket, "recovery scalp +")
+                return Decision.close_many([p.ticket for p in recov], "recovery scalp +")
             # top up any legs the burst under-filled (respecting the hard cap)
             want = min(int(self.recovery_legs) - len(recov), cap - ctx.count)
             if want > 0:

@@ -112,6 +112,7 @@ class _SimMT5:
         return self._closes[idx]
 
 
+
 class _Tick:
     __slots__ = ("bid", "ask", "time")
 
@@ -222,10 +223,12 @@ def simulate(strategy, bars, contract, spread, commission, symbol, warmup):
                 r_hedged = True
             last_action = mid
         elif k == Decision.CLOSE_ONE:
-            p = next((x for x in positions if x.ticket == d.ticket), None)
-            if p is not None:
-                r_realized += broker.close(p)
-                last_action = mid
+            tks = getattr(d, "tickets", None) or ([d.ticket] if d.ticket is not None else [])
+            for tk in tks:
+                p = next((x for x in positions if x.ticket == tk), None)
+                if p is not None:
+                    r_realized += broker.close(p)
+                    last_action = mid
         elif k == Decision.CLOSE and (positions or r_opened):
             total = r_realized + broker.close_all()
             _record(total, b["time"], d.reason)

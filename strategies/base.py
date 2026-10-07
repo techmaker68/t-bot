@@ -22,7 +22,7 @@ class Decision:
     CLOSE_ONE = "close_one"  # close ONE position by ticket (e.g. harvest a hedge)
 
     def __init__(self, kind=HOLD, direction=None, reason=None, note=None,
-                 lot=None, ticket=None, burst=None):
+                 lot=None, ticket=None, burst=None, tickets=None):
         self.kind = kind
         self.direction = direction     # 'BUY' | 'SELL'
         self.reason = reason           # e.g. 'target' | 'stop' (for CLOSE)
@@ -30,6 +30,7 @@ class Decision:
         self.lot = lot                 # volume for OPEN/ADD (None = engine default)
         self.ticket = ticket           # position ticket for CLOSE_ONE
         self.burst = burst             # ADD: open this many same-side legs at once
+        self.tickets = tickets         # CLOSE_ONE: close ALL these tickets in one cycle
 
     @classmethod
     def hold(cls, note=None):
@@ -51,6 +52,12 @@ class Decision:
     @classmethod
     def close_one(cls, ticket, note=None):
         return cls(cls.CLOSE_ONE, ticket=ticket, note=note)
+
+    @classmethod
+    def close_many(cls, tickets, note=None):
+        """Close a specific SET of tickets in ONE cycle (burst), e.g. a recovery
+        group — without touching the rest of the basket."""
+        return cls(cls.CLOSE_ONE, tickets=list(tickets), note=note)
 
 
 class Context:

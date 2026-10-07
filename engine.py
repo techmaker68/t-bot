@@ -113,6 +113,7 @@ class TradingEngine:
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
+            "strategy_ui": {},            # optional per-strategy UI state (e.g. recovery split)
             "config": self._config_snapshot(),
         }
 
@@ -517,6 +518,15 @@ class TradingEngine:
         if acc is not None:
             self.status.update({"balance": acc.balance, "equity": acc.equity})
 
+        # Strategy-specific UI state (e.g. layered recovery: parked vs recovery
+        # split). Optional; best-effort so a display bug never breaks trading.
+        extra_fn = getattr(self.strategy, "ui_state", None)
+        if extra_fn is not None:
+            try:
+                self.status["strategy_ui"] = extra_fn(ctx) or {}
+            except Exception:
+                self.status["strategy_ui"] = {}
+
         # Execute the strategy's decision.
         decision = self.strategy.evaluate(ctx)
         if (not self._history_ready
@@ -586,7 +596,14 @@ class TradingEngine:
                     break
                 self._round_opened += 1
         elif decision.kind == Decision.CLOSE_ONE:
-            self._harvest_one(positions, decision.ticket, decision.note)
+            # close_many: a set of tickets closed in ONE cycle (e.g. a recovery
+            # group harvested at once), else a single ticket.
+            tks = getattr(decision, "tickets", None)
+            if tks:
+                for tk in tks:
+                    self._harvest_one(positions, tk, decision.note)
+            else:
+                self._harvest_one(positions, decision.ticket, decision.note)
             self._last_action_price = mid
         else:  # HOLD
             self.status["last_action"] = decision.note or "holding"
