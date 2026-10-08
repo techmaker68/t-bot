@@ -150,6 +150,7 @@ class GridBasketScalpLayered(GridBasketScalp):
             "recovery_pnl": round(sum(p.profit for p in recov), 2),
             "recovery_target": round(self._t_recovery(), 2),
             "recovery_banked": round(getattr(ctx, "realized", 0.0) or 0.0, 2),
+            "recovery_legs": int(self.recovery_legs),   # burst size for manual add
         }
 
     def evaluate(self, ctx):
@@ -207,11 +208,17 @@ class GridBasketScalpLayered(GridBasketScalp):
         recov_pnl = sum(p.profit for p in recov)
         direction = ctx.direction
 
-        # Parked basket has recovered (price returned to its level) -> close
-        # EVERYTHING green and end the episode. Banked scalps are a bonus on top.
-        if parked_pnl >= self._t_parked():
+        # Whole-episode GREEN exit on the COMBINED net = floating of parked +
+        # recovery PLUS banked recovery scalps this episode (ctx.total). This
+        # credits the banked scalps toward the parked basket's loss — i.e. "the
+        # recovery has recovered the stuck basket's loss, net green" -> close
+        # EVERYTHING and start fresh.
+        # (Previously the PARKED legs alone had to float back to +target, which
+        # ignored banked scalps, so the episode could sit open while already net
+        # green: the dashboard's Combined P&L read positive but nothing closed.)
+        if ctx.total >= self._t_parked():
             self._reset_recovery()
-            return Decision.close("parked-recovered")
+            return Decision.close("recovered")
 
         # Recovery sub-basket cycle: BURST-fill -> harvest at +target -> reopen.
         # Hard cap on TOTAL concurrent legs (parked + recovery) — never exceeded,

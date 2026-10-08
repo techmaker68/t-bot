@@ -77,6 +77,14 @@ class TradingEngine:
         self._stop_dollar = None        # custom $ stop for "dollar" mode
         self._stop_price = None         # price level for "price" mode
         self._basket_stop_default = getattr(self.strategy, "basket_stop", None)
+        # Price KILL SWITCH: when the market reaches _kill_price, STOP the whole
+        # engine (close everything, no reopen) — distinct from the basket price
+        # stop, which only closes the current basket and keeps running. Direction
+        # (_kill_side: 'above'/'below') is auto-detected from the market at arm
+        # time; None = disarmed. In-memory (disarms on restart).
+        self._kill_price = None
+        self._kill_side = None
+        self._stop_reason = None        # reason carried into the close-on-stop
 
         # Live snapshot the UI polls. Updated every loop.
         self.status = {
@@ -110,6 +118,8 @@ class TradingEngine:
             "basket_stop_price_armed": None,  # True/False = price level is on the losing side
             "basket_stop_default": self._basket_stop_default,  # strategy's built-in stop
             "basket_stop_overridden": False,  # True = not using the strategy default
+            "kill_price": None,           # armed price kill switch (None = disarmed)
+            "kill_side": None,            # 'above' | 'below' = which way price reaches it
             "stats": store.compute_stats(store.load_trades()),
             "strategy": {"key": self.strategy.key, "name": self.strategy.name,
                          "description": self.strategy.description},
@@ -168,13 +178,18 @@ class TradingEngine:
                 lo, hi = float(low), float(high)
                 self._price_range = (min(lo, hi), max(lo, hi))
 
-    def queue_command(self, kind, direction=None):
-        """Queue a manual action executed on the next loop tick."""
+    def queue_command(self, kind, direction=None, count=1):
+        """Queue a manual action executed on the next loop tick. For 'open',
+        `count` opens that many same-side legs in ONE tick (a true burst)."""
         if kind not in ("open", "close"):
             return
         d = direction if direction in ("BUY", "SELL") else None
+        try:
+            n = max(1, int(count))
+        except (TypeError, ValueError):
+            n = 1
         with self._ctl_lock:
-            self._commands.append((kind, d))
+            self._commands.append((kind, d, n))
 
     def set_paused(self, value):
         """Pause/resume opening NEW orders. While paused the engine keeps managing
@@ -213,6 +228,45 @@ class TradingEngine:
                     self._stop_mode = "price"
                 except (TypeError, ValueError):
                     pass
+
+    def set_kill_price(self, price):
+        """Arm/disarm the PRICE kill switch: when the market reaches `price`, the
+        WHOLE engine stops (closes everything, no reopen). None/'' = disarm. The
+        side (rise-to vs fall-to) is auto-detected from the current market now;
+        if no price is known yet it is resolved on the first tick."""
+        with self._ctl_lock:
+            if price in (None, ""):
+                self._kill_price = None
+                self._kill_side = None
+                self.status["kill_price"] = None
+                self.status["kill_side"] = None
+                return
+            try:
+                p = float(price)
+            except (TypeError, ValueError):
+                return
+            bid = self.status.get("bid")
+            ask = self.status.get("ask")
+            mid = (bid + ask) / 2 if (bid is not None and ask is not None) else None
+            self._kill_price = p
+            self._kill_side = None if mid is None else ("below" if p < mid else "above")
+            self.status["kill_price"] = p
+            self.status["kill_side"] = self._kill_side
+
+    def _kill_price_hit(self, tick):
+        """True once the market has reached the armed kill level. Resolves the
+        side lazily on the first tick if it was armed before any price was known."""
+        with self._ctl_lock:
+            p = self._kill_price
+            side = self._kill_side
+            if p is None:
+                return False
+            mid = (tick.bid + tick.ask) / 2
+            if side is None:
+                side = "below" if p < mid else "above"
+                self._kill_side = side
+                self.status["kill_side"] = side
+            return (mid >= p) if side == "above" else (mid <= p)
 
     def _apply_basket_stop(self):
         """Push the active $ stop onto the strategy so evaluate() uses it this tick.
@@ -298,7 +352,7 @@ class TradingEngine:
 
     def _run_command(self, cmd, symbol, positions, pnl):
         """Execute one manual command. Manual actions IGNORE the price range."""
-        kind, direction = cmd
+        kind, direction, count = cmd[0], cmd[1], (cmd[2] if len(cmd) > 2 else 1)
         if kind == "close":
             if positions or self._position_ids:
                 self._record_and_close(positions, pnl, "manual-close")
@@ -308,17 +362,21 @@ class TradingEngine:
         if kind == "open" and direction in ("BUY", "SELL"):
             tick = mt5c.get_tick(symbol)
             mid = (tick.bid + tick.ask) / 2 if tick is not None else None
-            # A fixed base-lot market order, joining the engine's current basket
-            # so the running strategy manages it from here (it is NOT suspended).
-            if not self._open(symbol, direction,
-                              f"MANUAL {direction} order", config.LOT):
-                return
-            self._round_opened += 1
-            if self._round_core_dir is None:
-                self._round_core_dir = direction
-            elif direction != self._round_core_dir:
-                self._round_hedged = True   # opposite the core = a hedge leg
-            if mid is not None:
+            # `count` fixed base-lot market orders opened in THIS tick (a true
+            # burst), joining the engine's current basket so the running strategy
+            # manages them from here (it is NOT suspended).
+            opened = 0
+            for _ in range(max(1, int(count))):
+                if not self._open(symbol, direction,
+                                  f"MANUAL {direction} order", config.LOT):
+                    break
+                opened += 1
+                self._round_opened += 1
+                if self._round_core_dir is None:
+                    self._round_core_dir = direction
+                elif direction != self._round_core_dir:
+                    self._round_hedged = True   # opposite the core = a hedge leg
+            if opened and mid is not None:
                 self._last_action_price = mid
 
     # -- main loop ----------------------------------------------------------
@@ -373,7 +431,8 @@ class TradingEngine:
                     positions = mt5c.our_positions(symbol)
                     if positions or self._position_ids:
                         pnl = mt5c.basket_profit(positions)
-                        self._record_and_close(positions, pnl, "manual-stop")
+                        self._record_and_close(positions, pnl,
+                                               self._stop_reason or "manual-stop")
                         if self._closing_reason is not None:
                             self.log("STOPPED WITH PENDING CLOSURE/ACCOUNTING: "
                                      "check MT5 positions and history; restart recovery "
@@ -432,6 +491,16 @@ class TradingEngine:
         if tick is None:
             self.log("No tick (market closed?). Waiting...")
             self.status["last_action"] = "no tick"
+            return
+
+        # PRICE KILL SWITCH (highest priority): the market reached the armed level
+        # -> stop the WHOLE engine. The run() loop then closes & records everything.
+        if self._kill_price_hit(tick):
+            self._stop_reason = "price-kill"
+            self.log(f"PRICE KILL SWITCH hit (price reached {self._kill_price}). "
+                     f"Stopping engine and closing all.")
+            self.status["last_action"] = f"KILL SWITCH @ {self._kill_price}"
+            self.stop_event.set()
             return
 
         positions = mt5c.our_positions(symbol)
@@ -511,6 +580,8 @@ class TradingEngine:
             "trend_override": trend_override,
             "price_range": list(price_range) if price_range else None,
             "paused": paused,
+            "kill_price": self._kill_price,      # armed price kill switch (None = off)
+            "kill_side": self._kill_side,        # 'above' | 'below'
             **stopst,                            # basket_stop_mode / _price / _off / ...
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables

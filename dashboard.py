@@ -207,7 +207,7 @@ PAGE = """
       <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
         <button id="addrecov" onclick="addRecoveryLeg()"
           style="font-size:12px;padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer">
-          + Add recovery leg</button>
+          + Add recovery burst</button>
         <span class="m" id="addrecov_hint" style="font-size:11px"></span>
       </div>
     </div>
@@ -274,6 +274,13 @@ PAGE = """
       <span id="bscur" class="m" style="margin-left:6px"></span>
     </div>
     <div class="mrow" id="bsopts"></div>
+    <div class="mrow">
+      <span class="mlabel" title="When the market reaches this price the WHOLE bot stops, closes all trades and does not reopen">Kill @ price</span>
+      <input class="minp" id="killpx" type="number" step="0.01" placeholder="price">
+      <button class="fbtn" style="border-color:var(--red);color:var(--red)" onclick="armKill()">⚠ Arm kill</button>
+      <button class="fbtn" onclick="clearKill()">Disarm</button>
+      <span id="killcur" class="m" style="margin-left:6px"></span>
+    </div>
   </div>
 </div>
 
@@ -473,6 +480,12 @@ function applyRange(){
   post('/api/range?low='+encodeURIComponent(lo)+'&high='+encodeURIComponent(hi));
 }
 function clearRange(){ post('/api/range/clear'); }
+function armKill(){
+  const v=document.getElementById('killpx').value;
+  if(v===''){ alert('Enter a price for the kill switch.'); return; }
+  post('/api/kill_price?price='+encodeURIComponent(v));
+}
+function clearKill(){ post('/api/kill_price/clear'); }
 function manualOrder(side){
   if(confirm('Open a '+side.toUpperCase()+' order now on the current strategy?'))
     post('/api/order/'+side);
@@ -485,24 +498,18 @@ function closeBasket(){
 // layered strategy adopts any non-parked leg into the recovery group, so this
 // just opens a leg in the basket's direction. Soft ceiling guards against
 // averaging deep into a loser on a live account (bypasses the strategy's cap).
-const RECOVERY_LEG_CEIL = 16;
+const RECOVERY_LEG_CEIL = 24;
 function addRecoveryLeg(){
   const btn = document.getElementById('addrecov');
   const dir = btn.dataset.dir || '';
   const count = Number(btn.dataset.count || 0);
-  if(!dir){ alert('No active basket direction — nothing to add to.'); return; }
-  if(count >= RECOVERY_LEG_CEIL){
-    alert('Leg ceiling reached ('+count+'/'+RECOVERY_LEG_CEIL+').\\n\\n'
-      +'Not adding more — beyond this you are averaging deep into a loser and '
-      +'only the catastrophe stop remains.');
-    return;
-  }
-  if(confirm('Add one '+dir+' recovery leg?\\n\\n'
-      +'Legs: '+count+' → '+(count+1)+'  (ceiling '+RECOVERY_LEG_CEIL+')\\n\\n'
-      +'This opens a same-direction leg into the LOSING side. Each extra leg '
-      +'deepens the hole if price keeps running against the basket. One-shot — '
-      +'the group still closes together at +$'+ (document.getElementById('tp').textContent||'2').replace(/[^0-9.]/g,'') +'.'))
-    post('/api/order/'+dir.toLowerCase());
+  const burst = Math.max(1, Number(btn.dataset.burst || 6));
+  if(!dir) return;                        // no active basket direction
+  // Silent ceiling clamp: open a full burst, but never past the leg ceiling.
+  const room = RECOVERY_LEG_CEIL - count;
+  if(room <= 0) return;                   // at ceiling -> do nothing (button is disabled)
+  const n = Math.min(burst, room);
+  post('/api/order/'+dir.toLowerCase()+'?count='+n);
 }
 function pauseToggle(){ post('/api/pause/toggle'); }
 let rangeFocused=false;   // don't overwrite the inputs while the user types
@@ -510,6 +517,9 @@ let rangeFocused=false;   // don't overwrite the inputs while the user types
   document.addEventListener('focusin', e=>{ if(e.target.id===id) rangeFocused=true; });
   document.addEventListener('focusout', e=>{ if(e.target.id===id) rangeFocused=false; });
 });
+let killFocused=false;    // don't overwrite the kill input while the user types
+document.addEventListener('focusin',  e=>{ if(e.target.id==='killpx') killFocused=true; });
+document.addEventListener('focusout', e=>{ if(e.target.id==='killpx') killFocused=false; });
 function updateManual(st){
   const running = !!st.running;
   document.getElementById('manual').className = 'panel' + (running?'':' disabled');
@@ -536,6 +546,16 @@ function updateManual(st){
   document.getElementById('pausecur').textContent =
      paused ? 'PAUSED — no new orders (open basket still managed)'
             : 'manual orders ignore the price range';
+  // ---- kill switch (price): armed status + keep the input in sync ----
+  const kc = document.getElementById('killcur');
+  if(st.kill_price!=null){
+    const way = (st.kill_side==='below') ? 'falls to ' : (st.kill_side==='above' ? 'rises to ' : 'reaches ');
+    kc.innerHTML = '<span style="color:var(--red);font-weight:700">● ARMED: STOP ALL if price '
+      +way+Number(st.kill_price).toFixed(2)+'</span>';
+    if(!killFocused) document.getElementById('killpx').value = st.kill_price;
+  } else {
+    kc.textContent = 'stops the bot & closes everything when price hits the level';
+  }
   // ---- basket stop: status + radio mode selector (pre-checked to the applied mode) ----
   const def = (st.basket_stop_default!==null && st.basket_stop_default!==undefined)
                 ? '$'+Number(st.basket_stop_default).toFixed(0) : 'config';
@@ -815,12 +835,17 @@ async function refresh(){
     document.getElementById('rv_banked').innerHTML = mny(ui.recovery_banked);
     const arb = document.getElementById('addrecov');
     const cnt = Number(st.basket_count || 0);
+    const burst = Math.max(1, Number(ui.recovery_legs || 6));
     arb.dataset.dir = st.basket_direction || '';
     arb.dataset.count = cnt;
-    const atCeil = cnt >= RECOVERY_LEG_CEIL;
+    arb.dataset.burst = burst;
+    const room = RECOVERY_LEG_CEIL - cnt;
+    const atCeil = room <= 0;
+    const willAdd = Math.min(burst, Math.max(0, room));
     arb.disabled = atCeil;
     arb.style.opacity = atCeil ? '.45' : '1';
     arb.style.cursor = atCeil ? 'not-allowed' : 'pointer';
+    arb.textContent = atCeil ? '+ Add recovery burst' : ('+ Add recovery burst (+'+willAdd+')');
     document.getElementById('addrecov_hint').textContent =
        atCeil ? ('ceiling '+RECOVERY_LEG_CEIL+' reached') : (cnt+' / '+RECOVERY_LEG_CEIL+' legs');
   } else { rb.style.display='none'; }
@@ -1300,6 +1325,36 @@ def api_basket_stop():
     return jsonify({"ok": True, **st})
 
 
+@app.route("/api/kill_price", methods=["POST"])
+def api_kill_price():
+    """Arm the PRICE kill switch: when the market reaches `price`, STOP the whole
+    engine (close everything, no reopen). Side (rise/fall) is auto-detected."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        eng.set_kill_price(request.values.get("price"))
+        kp = eng.status.get("kill_price")
+        if kp is not None:
+            _log_sink(f"[UI] KILL SWITCH armed @ {kp} "
+                      f"({eng.status.get('kill_side') or 'auto'}).")
+        else:
+            _log_sink("[UI] Kill switch not armed (missing/invalid price).")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/kill_price/clear", methods=["POST"])
+def api_kill_price_clear():
+    """Disarm the price kill switch."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        eng.set_kill_price(None)
+        _log_sink("[UI] Kill switch disarmed.")
+    return jsonify({"ok": True})
+
+
 @app.route("/api/strategy", methods=["POST"])
 def api_strategy():
     """Change the active STRATEGY fleet-friendly: persist to settings.json and
@@ -1334,8 +1389,12 @@ def api_order(side):
         direction = {"buy": "BUY", "sell": "SELL"}.get(side.lower())
         if direction is None:
             return jsonify({"ok": False, "msg": "bad side"})
-        eng.queue_command("open", direction)
-        _log_sink(f"[UI] Manual {direction} order queued.")
+        try:
+            count = max(1, int(request.args.get("count", 1)))
+        except (TypeError, ValueError):
+            count = 1
+        eng.queue_command("open", direction, count)
+        _log_sink(f"[UI] Manual {direction} x{count} order queued.")
     return jsonify({"ok": True})
 
 
