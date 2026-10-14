@@ -57,6 +57,16 @@ class GridBasketScalpLayered(GridBasketScalp):
     recovery_target = None     # +$ to close the recovery group (None -> profit_target)
     parked_target = None       # +$ the PARKED group must recover to (None -> profit_target)
 
+    # TRAILING PROFIT (per basket): applies to BOTH the normal basket and each
+    # recovery scalp. 0 = OFF -> plain fixed target (close at +profit_target, as
+    # before). >0 = once a basket reaches its +$ target it ARMS instead of closing;
+    # it then rides higher and locks in when profit gives back this many $ from its
+    # peak. The lock is floored at the target, so trailing can only ever close for
+    # MORE than the fixed target, never less. e.g. target $2, giveback $1: a basket
+    # that spikes to +$5 closes at +$4; one that just taps +$2 and fades still
+    # closes at +$2.
+    trail_giveback = 0.0
+
     # WIDE catastrophe stop on the COMBINED floating — MUST be looser (more negative)
     # than recovery_trigger, or the basket would close before parking. Last line.
     basket_stop = -400.0
@@ -66,6 +76,12 @@ class GridBasketScalpLayered(GridBasketScalp):
         self._in_recovery = False      # True once a basket has been parked
         self._parked = set()           # tickets of the parked (stuck) group
         self._closing_recovery = False # latch: finish closing the recovery group
+        # Trailing-profit peak/arm state, tracked separately for the normal basket
+        # and the current recovery scalp group.
+        self._norm_peak = 0.0
+        self._norm_armed = False
+        self._recov_peak = 0.0
+        self._recov_armed = False
         # Recovery state is persisted so a RESTART mid-episode resumes correctly
         # (otherwise the parked/recovery grouping is lost and the recovery profit
         # is never harvested). Loaded now; reconciled against live positions on the
@@ -124,7 +140,43 @@ class GridBasketScalpLayered(GridBasketScalp):
         self._in_recovery = False
         self._parked = set()
         self._closing_recovery = False
+        self._reset_trail_norm()
+        self._reset_trail_recov()
         self._save_state()
+
+    def _reset_trail_norm(self):
+        self._norm_peak = 0.0
+        self._norm_armed = False
+
+    def _reset_trail_recov(self):
+        self._recov_peak = 0.0
+        self._recov_armed = False
+
+    def _hit_target(self, pnl, target, peak_attr, armed_attr):
+        """True when a basket should close for profit.
+
+        trail_giveback<=0 -> plain fixed target (close at pnl >= target).
+
+        trail_giveback>0  -> ARM at the target, then RIDE: do NOT close at the
+        target; keep holding while profit climbs, and close only when either
+          - profit gives back `giveback` from its peak (lock in the ride), or
+          - profit fades back below the target (take ~target instead of giving the
+            win back).
+        So a basket that keeps running banks more; one that taps the target and
+        fades still closes right around the target. (The honest edge case: a basket
+        that spikes to the target then reverses in the SAME move can close a little
+        under target — the inherent cost of trailing instead of a fixed take.)"""
+        give = getattr(self, "trail_giveback", 0.0) or 0.0
+        if give <= 0:
+            return pnl >= target
+        if pnl >= target:
+            setattr(self, armed_attr, True)
+        if not getattr(self, armed_attr):
+            return False
+        if pnl > getattr(self, peak_attr):
+            setattr(self, peak_attr, pnl)
+        peak = getattr(self, peak_attr)
+        return pnl < target or (peak - pnl) >= give
 
     def _t_recovery(self):
         v = getattr(self, "recovery_target", None)
@@ -180,14 +232,17 @@ class GridBasketScalpLayered(GridBasketScalp):
             if recov:
                 return Decision.close_many([p.ticket for p in recov], "recovery scalp +")
             self._closing_recovery = False     # recovery group flat -> reopen next
+            self._reset_trail_recov()          # next recovery group trails fresh
 
-        # 3) NORMAL mode: close whole basket at target; PARK it if it sinks.
+        # 3) NORMAL mode: close whole basket at target (or trail it); PARK if it sinks.
         if not self._in_recovery:
-            if ctx.pnl >= target:
+            if self._hit_target(ctx.pnl, target, "_norm_peak", "_norm_armed"):
                 return Decision.close("target")
             if ctx.pnl <= self.recovery_trigger:
                 self._in_recovery = True
                 self._parked = set(p.ticket for p in ctx.positions)
+                self._reset_trail_norm()    # normal basket is now parked
+                self._reset_trail_recov()   # fresh recovery group
                 self._save_state()      # persist so a restart resumes this episode
                 # fall through into recovery handling this same tick
             else:
@@ -226,7 +281,8 @@ class GridBasketScalpLayered(GridBasketScalp):
         max_trades = self._p("max_trades", "MAX_TRADES")
         cap = max_trades + int(self.recovery_legs)
         if recov:
-            if recov_pnl >= self._t_recovery():
+            if self._hit_target(recov_pnl, self._t_recovery(),
+                                 "_recov_peak", "_recov_armed"):
                 self._closing_recovery = True
                 return Decision.close_many([p.ticket for p in recov], "recovery scalp +")
             # top up any legs the burst under-filled (respecting the hard cap)

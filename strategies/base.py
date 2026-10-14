@@ -100,6 +100,19 @@ class Context:
         fn = getattr(self._mt5c, "ema", None)
         return fn(self.symbol, period, shift) if fn else None
 
+    def ema_at(self, period, timeframe, shift=0):
+        """EMA of closes on an EXPLICIT timeframe (e.g. 'M5'/'M1'), completed bars
+        only. For multi-timeframe strategies. None if the data source can't provide
+        it (so a strategy must treat None as 'not ready' and hold)."""
+        fn = getattr(self._mt5c, "ema_at", None)
+        return fn(self.symbol, period, timeframe, shift) if fn else None
+
+    def bar_at(self, timeframe, shift=0):
+        """OHLC dict (open/high/low/close) of the last COMPLETED bar on an EXPLICIT
+        timeframe (shift>0 = older). None if unavailable."""
+        fn = getattr(self._mt5c, "closed_bar_at", None)
+        return fn(self.symbol, timeframe, shift) if fn else None
+
     def trend_close(self, shift=0):
         """Close of the latest fully-formed candle, for 'candle closed above/below
         a line' trend rules. Falls back to the live mid if unavailable."""

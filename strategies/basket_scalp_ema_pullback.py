@@ -1,0 +1,194 @@
+"""
+Strategy — "Basket Scalp — EMA Pullback (5m bias / 1m trigger)"
+
+A basket scalper with a MUCH more selective, multi-timeframe ENTRY than the plain
+grid basket scalp. The basket MANAGEMENT is unchanged (burst-open same-side 0.01
+lots, close the WHOLE basket at +profit_target or the safety basket_stop, no
+trend-flip exit); only WHEN and WHICH WAY it opens differs. No recovery legs — this
+is deliberately the plain basket scalp so the ENTRY idea can be tested in isolation.
+
+ENTRY RULE (from the user's research)
+  BIAS — from CONFIRMED higher-timeframe candles (bias_tf, default M5):
+    * Bullish : close > EMA20, EMA6 > EMA20, and EMA20 is RISING.
+    * Bearish : close < EMA20, EMA6 < EMA20, and EMA20 is FALLING.
+    * Neutral : anything else -> SKIP (open nothing; do not force a side).
+    Rising/falling is judged from CLOSED bars (EMA20 now vs one closed bar ago),
+    so the bias does not flip intrabar.
+
+  TRIGGER — on the lower timeframe (entry_tf, default M1), only while the bias is
+  directional:
+    * Bullish : wait for a 1m PULLBACK to the entry EMA (a completed 1m candle
+      trades down to/through EMA9), THEN a completed 1m candle that RECLAIMS EMA9
+      (closes back above it) AND closes ABOVE the previous 1m candle's HIGH.
+    * Bearish : mirror — pullback UP to EMA9, then a completed candle closes BELOW
+      EMA9 AND below the previous candle's LOW.
+  When both align, the basket opens (burst) in the bias direction.
+
+A manual trend override from the dashboard forces the side and bypasses the 1m
+trigger (open now). The EMA lengths / timeframes are starting points, not claimed
+optimal — backtest and tune. Demo first, fixed 0.01 lot, no martingale.
+
+BACKTEST NOTE: run this at M1 (so the simulator has the 1m bars the trigger needs;
+it aggregates them to M5 for the bias). At M5 there is no 1m data, so the trigger
+never fires and you get no trades.
+"""
+
+from .grid_basket_scalp import GridBasketScalp
+from .base import Decision
+
+
+class BasketScalpEmaPullback(GridBasketScalp):
+    key = "basket_scalp_ema_pullback"
+    name = "Basket Scalp — EMA Pullback (5m bias / 1m trigger)"
+    description = ("Basket scalper with a selective multi-timeframe entry: a 5m "
+                  "EMA bias (close/EMA6/EMA20 + EMA20 slope, or SKIP if neutral) "
+                  "plus a 1m pullback-to-EMA9-then-reclaim trigger. Same +$ target "
+                  "/ safety-stop basket management, no recovery. Demo only.")
+
+    # --- BIAS (higher timeframe) ---
+    bias_tf = "M5"
+    bias_ema_fast = 6
+    bias_ema_slow = 20
+    # --- TRIGGER (lower timeframe) ---
+    entry_tf = "M1"
+    entry_ema = 9
+
+    # --- TRAILING PROFIT (replaces the fixed +$ target) ---
+    # Because entries are selective (fewer baskets), aim for more per basket: let a
+    # basket RUN instead of closing at a fixed +$ target. Once combined profit
+    # reaches `trail_arm`, arm the trail; then close when it gives back
+    # `trail_giveback` from its peak. So a basket that reaches +$3 and keeps going
+    # locks in near its high; one that reaches +$3 then fades $1 closes at +$2.
+    # trail_giveback = 0 -> trailing OFF (fall back to the fixed profit_target).
+    # FLOOR: once a basket has been green by `trail_floor`, lock it — if it falls
+    # back to the floor it closes there (so a basket that reaches +$2.9 but never
+    # arms the trail still banks ~+$2 instead of riding back to the stop). Once the
+    # trail arms (+$3), its peak-giveback lock takes over (always >= the floor).
+    # Below the floor there is still NO lock (it rides). trail_floor = 0 -> no floor.
+    trail_arm = 3.0
+    trail_giveback = 1.0
+    trail_floor = 2.0
+
+    def __init__(self, config):
+        super().__init__(config)
+        self._pb_dir = None      # direction currently tracked for a pullback
+        self._pulled = False     # a pullback to the entry EMA has occurred
+        self._peak = 0.0         # best combined pnl this basket has reached
+        self._armed = False      # trail armed (peak reached trail_arm)
+
+    # -- 5m bias --------------------------------------------------------------
+    def _bias(self, ctx):
+        ef = ctx.ema_at(self.bias_ema_fast, self.bias_tf, 0)
+        es = ctx.ema_at(self.bias_ema_slow, self.bias_tf, 0)
+        es_prev = ctx.ema_at(self.bias_ema_slow, self.bias_tf, 1)
+        bar = ctx.bar_at(self.bias_tf, 0)
+        if ef is None or es is None or es_prev is None or bar is None:
+            return None                      # not enough history -> not ready
+        close = bar["close"]
+        if close > es and ef > es and es > es_prev:
+            return "BUY"
+        if close < es and ef < es and es < es_prev:
+            return "SELL"
+        return None                          # neutral -> skip
+
+    def signal(self, ctx):
+        """Direction a new basket would open (for the dashboard trend display and
+        entry gating). Manual override wins; else the 5m bias."""
+        ov = getattr(ctx, "trend_override", None)
+        if ov in ("BUY", "SELL"):
+            return ov
+        return self._bias(ctx)
+
+    # -- open-basket management (trailing profit + safety stop + top-up) ------
+    def _reset_exit(self):
+        self._peak = 0.0
+        self._armed = False
+
+    def _manage(self, ctx):
+        """Manage an OPEN basket: catastrophe stop, trailing profit (or the fixed
+        target if trailing is off), and top up to max_trades — like the plain
+        basket scalp but with a trailing exit instead of a fixed +$ target."""
+        stop = self._p("basket_stop", "BASKET_STOP")
+        if ctx.pnl <= stop:                       # catastrophe safety stop first
+            self._reset_exit()
+            return Decision.close("stop")
+
+        give = getattr(self, "trail_giveback", 0.0) or 0.0
+        if give > 0:                              # TRAILING mode
+            if ctx.pnl > self._peak:
+                self._peak = ctx.pnl
+            floor = getattr(self, "trail_floor", 0.0) or 0.0
+            if not self._armed and self._peak >= self.trail_arm:
+                self._armed = True
+            if self._armed:                       # armed: trail the peak
+                if (self._peak - ctx.pnl) >= give:
+                    self._reset_exit()
+                    return Decision.close("trail")
+            elif floor > 0 and self._peak >= floor:  # floor locked (pre-arm)
+                if ctx.pnl <= floor:
+                    self._reset_exit()
+                    return Decision.close("floor")
+        else:                                     # fixed-target mode (trail off)
+            if ctx.pnl >= self._p("profit_target", "PROFIT_TARGET"):
+                self._reset_exit()
+                return Decision.close("target")
+
+        # Top up to the full basket (same burst-stack management as the parent).
+        max_trades = self._p("max_trades", "MAX_TRADES")
+        if ctx.count < max_trades:
+            return Decision.add(ctx.direction, self.lot_for(ctx.count + 1))
+        tag = " [armed]" if self._armed else ""
+        return Decision.hold(
+            f"holding {ctx.count} / peak {self._peak:+.1f}{tag}")
+
+    # -- 1m pullback + reclaim trigger ---------------------------------------
+    def _reset_trigger(self):
+        self._pb_dir = None
+        self._pulled = False
+
+    def _entry_trigger(self, ctx, direction):
+        ema = ctx.ema_at(self.entry_ema, self.entry_tf, 0)   # 1m EMA9, last closed
+        cur = ctx.bar_at(self.entry_tf, 0)                   # last completed 1m bar
+        prev = ctx.bar_at(self.entry_tf, 1)                  # the one before it
+        if ema is None or cur is None or prev is None:
+            return False
+        if self._pb_dir != direction:                        # bias changed -> reset
+            self._pb_dir = direction
+            self._pulled = False
+        if direction == "BUY":
+            if cur["low"] <= ema:                            # pulled back to EMA9
+                self._pulled = True
+            if self._pulled and cur["close"] > ema and cur["close"] > prev["high"]:
+                self._pulled = False                         # consume the setup
+                return True
+        else:  # SELL
+            if cur["high"] >= ema:
+                self._pulled = True
+            if self._pulled and cur["close"] < ema and cur["close"] < prev["low"]:
+                self._pulled = False
+                return True
+        return False
+
+    # -- decision -------------------------------------------------------------
+    def evaluate(self, ctx):
+        # An OPEN basket is managed with the trailing exit + safety stop + top-up.
+        if ctx.count > 0:
+            return self._manage(ctx)
+
+        # Flat -> make sure the trailing state is clean for the next basket.
+        self._reset_exit()
+
+        # FLAT: a manual override forces the side and skips the trigger.
+        ov = getattr(ctx, "trend_override", None)
+        if ov in ("BUY", "SELL"):
+            self._reset_trigger()
+            return Decision.open(ov, self.lot_for(1))
+
+        # Otherwise require BOTH the 5m bias AND the 1m pullback/reclaim trigger.
+        direction = self._bias(ctx)
+        if direction is None:
+            self._reset_trigger()
+            return Decision.hold("neutral 5m bias — no new entries")
+        if not self._entry_trigger(ctx, direction):
+            return Decision.hold(f"{direction} bias — awaiting 1m pullback/reclaim")
+        return Decision.open(direction, self.lot_for(1))

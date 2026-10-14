@@ -1,9 +1,10 @@
 """
 Strategy — "Grid Basket Scalp — MA210 (slow-trend, tuned)"
 
-Identical to GridBasketScalpMA200 (burst-open a basket of same-side 0.01 lots,
+Like the original GridBasketScalp (burst-open a basket of same-side 0.01 lots,
 close the WHOLE basket at a small +$ target or the hard safety stop, NO trend-flip
-exit) EXCEPT the trend MA is 210 bars instead of 200.
+exit, NO recovery) EXCEPT the trend MA is 210 bars. (MA200 now adds the layered
+recovery; this MA210 deliberately does NOT — it stays the plain basket scalper.)
 
 WHY 210
   A period sweep on gold M5 (see the session research) found 210 was the sweet
@@ -20,16 +21,18 @@ HONEST CAVEAT (unchanged from the MA200 variant)
   reliable part. The basket_stop safety still does the heavy lifting. Demo only,
   fixed 0.01 lot.
 
-EVERYTHING ELSE IS INHERITED from GridBasketScalp via GridBasketScalpMA200:
+EVERYTHING ELSE IS INHERITED from GridBasketScalp:
   burst_open, max_trades, profit_target, basket_stop, confirm_checks,
   new_basket_delay, entry_buffer, max_stretch, and the no-flip-exit evaluate().
-  Only `trend_ma_period` and the id/name differ.
+  Only `trend_ma_period` and the id/name differ. (This inherits GridBasketScalp
+  DIRECTLY — not via the MA200 variant — so it keeps the plain no-recovery
+  behaviour even though MA200 now carries the layered recovery.)
 """
 
-from .grid_basket_scalp_ma200 import GridBasketScalpMA200
+from .grid_basket_scalp import GridBasketScalp
 
 
-class GridBasketScalpMA210(GridBasketScalpMA200):
+class GridBasketScalpMA210(GridBasketScalp):
     key = "grid_basket_scalp_ma210"
     name = "Grid Basket Scalp — MA210"
     description = ("Same burst-basket scalper as the MA200 variant but the trend "

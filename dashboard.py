@@ -794,6 +794,13 @@ function color(line){
   if(/Connected|open first/.test(line)) return 'b';
   return 'm';
 }
+let lastProbe = null;   // stopped-mode trend/price from /api/trend_probe
+async function probeTrend(){
+  try {
+    const r = await (await fetch('/api/trend_probe')).json();
+    lastProbe = (r && r.ok) ? r : null;   // ok:false (incl. running) -> clear
+  } catch(e) { /* keep the previous value on a transient error */ }
+}
 async function refresh(){
   let s;
   try { s = await (await fetch('/api/status')).json(); } catch(e){ return; }
@@ -849,14 +856,22 @@ async function refresh(){
     document.getElementById('addrecov_hint').textContent =
        atCeil ? ('ceiling '+RECOVERY_LEG_CEIL+' reached') : (cnt+' / '+RECOVERY_LEG_CEIL+' legs');
   } else { rb.style.display='none'; }
-  document.getElementById('symbol').textContent = st.symbol || '—';
+  // When STOPPED, the engine isn't computing anything, so fall back to the
+  // on-demand trend probe (lastProbe) for trend/price/spread/symbol.
+  const pr = (!st.running && lastProbe) ? lastProbe : null;
+  const symVal = st.running ? st.symbol : (pr ? pr.symbol : st.symbol);
+  const bidVal = st.running ? st.bid : (pr ? pr.bid : null);
+  const askVal = st.running ? st.ask : (pr ? pr.ask : null);
+  const spreadVal = st.running ? st.spread : (pr ? pr.spread : null);
+  const trendVal = st.running ? st.trend : (pr ? pr.trend : null);
+  document.getElementById('symbol').textContent = symVal || '—';
   document.getElementById('px').textContent =
-     (st.bid!=null)? (st.bid+' / '+st.ask) : '—';
+     (bidVal!=null)? (bidVal+' / '+askVal) : '—';
   document.getElementById('spread').textContent =
-     (st.spread!=null)? ('$'+st.spread) : '—';
+     (spreadVal!=null)? ('$'+spreadVal) : '—';
   const tr = document.getElementById('trend');
-  tr.textContent = st.trend || '—';
-  tr.className = st.trend==='BUY'?'g':(st.trend==='SELL'?'r':'');
+  tr.textContent = (trendVal || '—') + (!st.running && trendVal ? ' ·stopped' : '');
+  tr.className = trendVal==='BUY'?'g':(trendVal==='SELL'?'r':'');
   document.getElementById('equity').textContent =
      (st.equity!=null)? (st.equity+' '+st.currency) : '—';
   const c = st.config;
@@ -1010,6 +1025,8 @@ async function refreshTrades(){
 }
 setInterval(refresh, 1000);
 setInterval(refreshTrades, 3000);
+setInterval(probeTrend, 5000);   // live trend while STOPPED (no-op when running)
+probeTrend();
 refresh();
 refreshTrades();
 </script>
@@ -1047,6 +1064,57 @@ def api_status():
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
     return jsonify({"status": st, "logs": list(LOGS)})
+
+
+def _probe_trend():
+    """Read the live trend/price for the configured strategy & symbol WITHOUT a
+    running engine (read-only: connect, read, disconnect). Returns a dict or None.
+    Call ONLY when the engine is not running — MT5 must not be touched from two
+    threads at once (the running engine owns it)."""
+    import mt5_client as mt5c
+    from strategies.base import Context
+    connected_here = False
+    try:
+        if not mt5c.is_connected():
+            try:
+                mt5c.connect()           # handles TERMINAL_PATH + demo/live guard
+            except SystemExit:
+                return None
+            connected_here = True
+        symbol = mt5c.resolve_symbol()
+        tick = mt5c.get_tick(symbol)
+        if tick is None:
+            return None
+        strat = strategies.get_strategy(config.STRATEGY, config)
+        ctx = Context(symbol, tick, [], 0.0, None, mt5c, config)
+        try:
+            trend = strat.signal(ctx)
+        except Exception:
+            trend = None
+        return {"trend": trend or "FLAT", "bid": tick.bid, "ask": tick.ask,
+                "spread": round(tick.ask - tick.bid, 5), "symbol": symbol}
+    except Exception:
+        return None
+    finally:
+        # Leave the terminal as we found it when the engine isn't running.
+        if connected_here and not _is_running():
+            try:
+                mt5c.shutdown()
+            except Exception:
+                pass
+
+
+@app.route("/api/trend_probe")
+def api_trend_probe():
+    """Live trend/price while the engine is STOPPED, so the dashboard can show the
+    trend before you start. No-op when running (status already reports it)."""
+    with _lock:
+        if _is_running():
+            return jsonify({"ok": False, "running": True})
+        data = _probe_trend()
+    if not data:
+        return jsonify({"ok": False, "msg": "trend unavailable"})
+    return jsonify({"ok": True, **data})
 
 
 def _trade_day(t):

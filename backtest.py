@@ -22,14 +22,20 @@ import config
 from strategies import get_strategy, Context, Decision
 
 
+_TF_SEC = {"M1": 60, "M5": 300, "M15": 900}
+
+
 class _SimMT5:
     """Stand-in for mt5_client: computes indicators from historical bars only."""
 
-    def __init__(self, bars):
+    def __init__(self, bars, base_tf="M1"):
         self._bars = bars
         self._closes = [b["close"] for b in bars]
         self.i = 0                     # index of the current bar
         self._ema_cache = {}           # period -> full EMA series (computed once)
+        # base timeframe of the fetched bars, for multi-timeframe aggregation
+        self._base_sec = _TF_SEC.get(base_tf, 60)
+        self._tf_cache = {}            # (tf_sec, i) -> completed higher-tf bars
 
     def moving_average(self, symbol, period, shift=0):
         end = self.i - shift + 1       # inclusive of the current bar i
@@ -111,6 +117,80 @@ class _SimMT5:
             return None
         return self._closes[idx]
 
+    # ---- multi-timeframe support (for 5m-bias / 1m-trigger strategies) ----
+    def _agg_completed(self, tf_sec):
+        """Aggregate base bars [0..i] into COMPLETED higher-timeframe candles by
+        timestamp bucket (bucket = time // tf_sec). The bucket containing the
+        current bar i is EXCLUDED (still forming), so there is no look-ahead.
+        Memoized per (tf_sec, i). Returns a list oldest->newest."""
+        key = (tf_sec, self.i)
+        cached = self._tf_cache.get(key)
+        if cached is not None:
+            return cached
+        cur_bucket = int(self._bars[self.i]["time"]) // tf_sec
+        agg = []
+        last_key = None
+        for j in range(self.i + 1):
+            b = self._bars[j]
+            bk = int(b["time"]) // tf_sec
+            if bk == cur_bucket:
+                break                      # reached the forming bucket; stop
+            if bk != last_key:
+                agg.append({"time": bk * tf_sec, "open": b["open"],
+                            "high": b["high"], "low": b["low"], "close": b["close"]})
+                last_key = bk
+            else:
+                a = agg[-1]
+                if b["high"] > a["high"]:
+                    a["high"] = b["high"]
+                if b["low"] < a["low"]:
+                    a["low"] = b["low"]
+                a["close"] = b["close"]
+        self._tf_cache[key] = agg
+        return agg
+
+    def ema_at(self, symbol, period, timeframe, shift=0):
+        tf_sec = _TF_SEC.get(timeframe)
+        if tf_sec is None:
+            return None
+        if tf_sec == self._base_sec:
+            return self.ema(symbol, period, shift)     # native: bar i = last closed
+        if tf_sec < self._base_sec:
+            return None                                # can't synthesize finer bars
+        bars = self._agg_completed(tf_sec)
+        closes = [b["close"] for b in bars]
+        if len(closes) < period:
+            return None
+        k = 2.0 / (period + 1)
+        val = sum(closes[:period]) / period
+        vals = [None] * (period - 1) + [val]
+        for c in closes[period:]:
+            val = c * k + val * (1.0 - k)
+            vals.append(val)
+        idx = len(vals) - 1 - shift
+        if idx < 0 or idx >= len(vals) or vals[idx] is None:
+            return None
+        return vals[idx]
+
+    def closed_bar_at(self, symbol, timeframe, shift=0):
+        tf_sec = _TF_SEC.get(timeframe)
+        if tf_sec is None:
+            return None
+        if tf_sec == self._base_sec:
+            idx = self.i - shift                       # native: bar i = last closed
+            if idx < 0 or idx >= len(self._bars):
+                return None
+            b = self._bars[idx]
+            return {"open": b["open"], "high": b["high"],
+                    "low": b["low"], "close": b["close"]}
+        if tf_sec < self._base_sec:
+            return None
+        bars = self._agg_completed(tf_sec)
+        idx = len(bars) - 1 - shift
+        if idx < 0 or idx >= len(bars):
+            return None
+        return dict(bars[idx])
+
 
 
 class _Tick:
@@ -169,9 +249,10 @@ class _Broker:
         return sum(self.close(p) for p in list(self.positions))
 
 
-def simulate(strategy, bars, contract, spread, commission, symbol, warmup):
+def simulate(strategy, bars, contract, spread, commission, symbol, warmup,
+             timeframe="M1"):
     """Replay `bars` through `strategy`. Returns a list of closed-round records."""
-    sim = _SimMT5(bars)
+    sim = _SimMT5(bars, timeframe)
     broker = _Broker(contract, spread, commission)
     strategy.log = lambda _m: None      # strategies never log during a backtest
 
@@ -299,6 +380,10 @@ _OVERRIDABLE = {
     "recovery_legs": _cast_int,           # layered: legs per recovery sub-basket
     "recovery_target": _cast_num,         # layered: +$ to close a recovery scalp
     "parked_target": _cast_num,           # layered: +$ the parked group must recover to
+    "bias_ema_fast": _cast_int,           # ema-pullback: fast EMA on the bias timeframe
+    "bias_ema_slow": _cast_int,           # ema-pullback: slow EMA on the bias timeframe
+    "entry_ema": _cast_int,               # ema-pullback: EMA the 1m pullback reclaims
+    "trail_floor": _cast_num,             # ema-pullback: min profit locked once reached
     "max_total_trades": _cast_int,        # recovery: hard cap on total legs
     "max_trades": _cast_int,
     "range_period": _cast_int,
@@ -359,7 +444,8 @@ def run_backtest(strategy_key, symbol, timeframe, count, spread=None,
                int(getattr(strat, "range_period", 0)) + 1,
                ema_need)
     warmup = min(len(bars) - 1, need)
-    trades = simulate(strat, bars, contract, sp, float(commission or 0.0), name, warmup)
+    trades = simulate(strat, bars, contract, sp, float(commission or 0.0), name,
+                      warmup, timeframe)
     return {
         "strategy": strategy_key, "symbol": name, "timeframe": timeframe,
         "bars": len(bars),

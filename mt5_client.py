@@ -128,6 +128,43 @@ def last_closed_close(symbol, shift=0):
     return float(rates[-1]["close"])
 
 
+def ema_at(symbol, period, timeframe, shift=0):
+    """EMA of closes on an EXPLICIT timeframe (e.g. 'M5' for a higher-TF bias,
+    'M1' for a trigger), COMPLETED bars only. Same math as ema() but the timeframe
+    is a parameter instead of config.TIMEFRAME. Returns float or None.
+
+    Additive helper for multi-timeframe strategies; nothing else calls it, so it
+    cannot change existing single-timeframe behaviour."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    lookback = period * 5
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1 + shift, lookback)  # 1 = skip forming bar
+    if rates is None or len(rates) < period + 1:
+        return None
+    closes = [float(r["close"]) for r in rates]
+    k = 2.0 / (period + 1)
+    ema_val = sum(closes[:period]) / period
+    for c in closes[period:]:
+        ema_val = c * k + ema_val * (1.0 - k)
+    return ema_val
+
+
+def closed_bar_at(symbol, timeframe, shift=0):
+    """OHLC of the last COMPLETED bar on an EXPLICIT timeframe (shift>0 = older),
+    skipping the still-forming bar. Returns dict(open, high, low, close) or None.
+    Additive helper for multi-timeframe strategies."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1 + shift, 1)   # 1 = skip forming bar
+    if rates is None or len(rates) < 1:
+        return None
+    r = rates[-1]
+    return {"open": float(r["open"]), "high": float(r["high"]),
+            "low": float(r["low"]), "close": float(r["close"])}
+
+
 def atr(symbol, period):
     """Average True Range over the last `period` COMPLETED bars on config.TIMEFRAME.
 
