@@ -181,7 +181,7 @@ class _SimMT5:
             if idx < 0 or idx >= len(self._bars):
                 return None
             b = self._bars[idx]
-            return {"open": b["open"], "high": b["high"],
+            return {"time": b["time"], "open": b["open"], "high": b["high"],
                     "low": b["low"], "close": b["close"]}
         if tf_sec < self._base_sec:
             return None
@@ -190,6 +190,23 @@ class _SimMT5:
         if idx < 0 or idx >= len(bars):
             return None
         return dict(bars[idx])
+
+    def atr_at(self, symbol, period, timeframe):
+        tf_sec = _TF_SEC.get(timeframe)
+        if tf_sec is None:
+            return None
+        if tf_sec == self._base_sec:
+            return self.atr(symbol, period)
+        if tf_sec < self._base_sec:
+            return None
+        bars = self._agg_completed(tf_sec)
+        if len(bars) < period + 1:
+            return None
+        trs = []
+        for k in range(len(bars) - period, len(bars)):
+            h = bars[k]["high"]; l = bars[k]["low"]; pc = bars[k - 1]["close"]
+            trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        return sum(trs) / len(trs) if trs else None
 
 
 
@@ -384,6 +401,8 @@ _OVERRIDABLE = {
     "bias_ema_slow": _cast_int,           # ema-pullback: slow EMA on the bias timeframe
     "entry_ema": _cast_int,               # ema-pullback: EMA the 1m pullback reclaims
     "trail_floor": _cast_num,             # ema-pullback: min profit locked once reached
+    "stretch_atr": _cast_num,             # ema-pullback: max ATRs from the bias EMA (0 = off)
+    "atr_period": _cast_int,              # ema-pullback: ATR period on the bias timeframe
     "max_total_trades": _cast_int,        # recovery: hard cap on total legs
     "max_trades": _cast_int,
     "range_period": _cast_int,

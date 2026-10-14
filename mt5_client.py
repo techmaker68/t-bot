@@ -161,8 +161,26 @@ def closed_bar_at(symbol, timeframe, shift=0):
     if rates is None or len(rates) < 1:
         return None
     r = rates[-1]
-    return {"open": float(r["open"]), "high": float(r["high"]),
+    return {"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
             "low": float(r["low"]), "close": float(r["close"])}
+
+
+def atr_at(symbol, period, timeframe):
+    """Average True Range over `period` COMPLETED bars on an EXPLICIT timeframe
+    (e.g. 'M5'). Like atr() but the timeframe is a parameter. Returns float or None.
+    Additive helper for multi-timeframe strategies."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, period + 1)   # skip forming; need prev close
+    if rates is None or len(rates) < period + 1:
+        return None
+    trs = []
+    for k in range(1, len(rates)):
+        h = float(rates[k]["high"]); l = float(rates[k]["low"])
+        pc = float(rates[k - 1]["close"])
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+    return sum(trs) / len(trs) if trs else None
 
 
 def atr(symbol, period):

@@ -108,10 +108,16 @@ class Context:
         return fn(self.symbol, period, timeframe, shift) if fn else None
 
     def bar_at(self, timeframe, shift=0):
-        """OHLC dict (open/high/low/close) of the last COMPLETED bar on an EXPLICIT
-        timeframe (shift>0 = older). None if unavailable."""
+        """OHLC dict (time/open/high/low/close) of the last COMPLETED bar on an
+        EXPLICIT timeframe (shift>0 = older). None if unavailable."""
         fn = getattr(self._mt5c, "closed_bar_at", None)
         return fn(self.symbol, timeframe, shift) if fn else None
+
+    def atr_at(self, period, timeframe):
+        """Average True Range (PRICE units) over `period` bars on an EXPLICIT
+        timeframe. For multi-timeframe strategies. None if unavailable."""
+        fn = getattr(self._mt5c, "atr_at", None)
+        return fn(self.symbol, period, timeframe) if fn else None
 
     def trend_close(self, shift=0):
         """Close of the latest fully-formed candle, for 'candle closed above/below

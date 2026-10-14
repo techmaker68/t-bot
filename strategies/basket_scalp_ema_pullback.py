@@ -53,6 +53,22 @@ class BasketScalpEmaPullback(GridBasketScalp):
     entry_tf = "M1"
     entry_ema = 9
 
+    # --- ATR STRETCH GUARD (anti-chasing) ---
+    # Skip an entry when price is already extended more than `stretch_atr` ATRs
+    # from the bias-timeframe slow EMA (EMA20), measured in bias-timeframe ATR
+    # units — i.e. don't short a market already stretched far BELOW the 5m EMA20
+    # (or buy one far above). It avoids chasing but does NOT replace a support/room
+    # check (that is a separate, later addition).
+    #
+    # DEFAULT OFF (0): this measures distance from the SLOW EMA20, and in any real
+    # trend price sits naturally far from that lagging line — so a tight value
+    # blocks the very trend entries you want (testing showed 2.5 blocks ALL entries
+    # in a steady trend). Turn it on and TUNE via backtest; sensible values are
+    # LOOSE (e.g. 4–6), high enough to pass normal trend pullbacks and only reject
+    # genuinely extreme extension.
+    stretch_atr = 0.0
+    atr_period = 14
+
     # --- TRAILING PROFIT (replaces the fixed +$ target) ---
     # Because entries are selective (fewer baskets), aim for more per basket: let a
     # basket RUN instead of closing at a fixed +$ target. Once combined profit
@@ -73,6 +89,7 @@ class BasketScalpEmaPullback(GridBasketScalp):
         super().__init__(config)
         self._pb_dir = None      # direction currently tracked for a pullback
         self._pulled = False     # a pullback to the entry EMA has occurred
+        self._last_bar_t = None  # time of the last 1m bar processed by the trigger
         self._peak = 0.0         # best combined pnl this basket has reached
         self._armed = False      # trail armed (peak reached trail_arm)
 
@@ -145,8 +162,13 @@ class BasketScalpEmaPullback(GridBasketScalp):
     def _reset_trigger(self):
         self._pb_dir = None
         self._pulled = False
+        self._last_bar_t = None
 
     def _entry_trigger(self, ctx, direction):
+        """Pull back to the entry EMA on ONE completed candle, THEN reclaim +
+        break the prior candle on a LATER completed candle. The pullback and the
+        trigger are always SEPARATE candles — the reclaim is checked first (against
+        a pullback recorded earlier), so a single candle can never do both."""
         ema = ctx.ema_at(self.entry_ema, self.entry_tf, 0)   # 1m EMA9, last closed
         cur = ctx.bar_at(self.entry_tf, 0)                   # last completed 1m bar
         prev = ctx.bar_at(self.entry_tf, 1)                  # the one before it
@@ -155,19 +177,41 @@ class BasketScalpEmaPullback(GridBasketScalp):
         if self._pb_dir != direction:                        # bias changed -> reset
             self._pb_dir = direction
             self._pulled = False
+            self._last_bar_t = None
+        # Act ONCE per newly-completed 1m candle (the live loop runs ~1/s, but the
+        # last completed bar is stable within the minute).
+        t = cur.get("time")
+        if t is not None and t == self._last_bar_t:
+            return False
+        self._last_bar_t = t
         if direction == "BUY":
-            if cur["low"] <= ema:                            # pulled back to EMA9
-                self._pulled = True
+            # reclaim FIRST (needs a pullback from a PRIOR candle), then mark this
+            # candle as a pullback for a FUTURE trigger.
             if self._pulled and cur["close"] > ema and cur["close"] > prev["high"]:
                 self._pulled = False                         # consume the setup
                 return True
-        else:  # SELL
-            if cur["high"] >= ema:
+            if cur["low"] <= ema:
                 self._pulled = True
+        else:  # SELL
             if self._pulled and cur["close"] < ema and cur["close"] < prev["low"]:
                 self._pulled = False
                 return True
+            if cur["high"] >= ema:
+                self._pulled = True
         return False
+
+    def _too_extended(self, ctx, direction):
+        """True when price is already stretched more than `stretch_atr` ATRs from
+        the bias-timeframe slow EMA (anti-chasing). 0/None ATR data -> not blocked."""
+        s = getattr(self, "stretch_atr", 0.0) or 0.0
+        if s <= 0:
+            return False
+        es = ctx.ema_at(self.bias_ema_slow, self.bias_tf, 0)   # 5m EMA20
+        atr = ctx.atr_at(self.atr_period, self.bias_tf)        # 5m ATR
+        if es is None or atr is None or atr <= 0:
+            return False
+        dist = (ctx.mid - es) if direction == "BUY" else (es - ctx.mid)
+        return dist > s * atr
 
     # -- decision -------------------------------------------------------------
     def evaluate(self, ctx):
@@ -191,4 +235,9 @@ class BasketScalpEmaPullback(GridBasketScalp):
             return Decision.hold("neutral 5m bias — no new entries")
         if not self._entry_trigger(ctx, direction):
             return Decision.hold(f"{direction} bias — awaiting 1m pullback/reclaim")
+        # Anti-chasing: skip if price is already stretched too far from the 5m EMA20.
+        if self._too_extended(ctx, direction):
+            return Decision.hold(
+                f"{direction} trigger — skipped, overextended (>{self.stretch_atr} ATR "
+                f"from {self.bias_tf} EMA{self.bias_ema_slow})")
         return Decision.open(direction, self.lot_for(1))
