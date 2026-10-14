@@ -92,6 +92,33 @@ class BasketScalpEmaPullback(GridBasketScalp):
         self._last_bar_t = None  # time of the last 1m bar processed by the trigger
         self._peak = 0.0         # best combined pnl this basket has reached
         self._armed = False      # trail armed (peak reached trail_arm)
+        # Default no-op logger; the engine overrides it with the real one, and the
+        # backtester no-ops it. So entry audit lines appear live but never in sims.
+        self.log = getattr(self, "log", lambda _m: None)
+
+    def _entry_summary(self, ctx, direction, note=""):
+        """One-line audit of WHY a basket opened: the 5m bias inputs and the 1m
+        pullback/reclaim candle. Logged on every entry so entries are verifiable."""
+        def f(x):
+            return f"{x:.3f}" if isinstance(x, (int, float)) else "n/a"
+        ef = ctx.ema_at(self.bias_ema_fast, self.bias_tf, 0)
+        es = ctx.ema_at(self.bias_ema_slow, self.bias_tf, 0)
+        esp = ctx.ema_at(self.bias_ema_slow, self.bias_tf, 1)
+        b5 = ctx.bar_at(self.bias_tf, 0)
+        e9 = ctx.ema_at(self.entry_ema, self.entry_tf, 0)
+        cur = ctx.bar_at(self.entry_tf, 0)
+        prev = ctx.bar_at(self.entry_tf, 1)
+        slope = ("rising" if (isinstance(es, float) and isinstance(esp, float) and es > esp)
+                 else "falling" if (isinstance(es, float) and isinstance(esp, float) and es < esp)
+                 else "flat")
+        parts = [f"ENTRY {direction} @ {f(ctx.mid)}{(' ' + note) if note else ''}"]
+        if b5:
+            parts.append(f"| 5m: close {f(b5.get('close'))} vs EMA20 {f(es)}, "
+                         f"EMA6 {f(ef)}, EMA20 {slope} (prev {f(esp)})")
+        if cur and prev:
+            ref = f"prev-high {f(prev.get('high'))}" if direction == "BUY" else f"prev-low {f(prev.get('low'))}"
+            parts.append(f"| 1m: reclaim close {f(cur.get('close'))} vs EMA9 {f(e9)}, {ref}")
+        return " ".join(parts)
 
     # -- 5m bias --------------------------------------------------------------
     def _bias(self, ctx):
@@ -226,6 +253,7 @@ class BasketScalpEmaPullback(GridBasketScalp):
         ov = getattr(ctx, "trend_override", None)
         if ov in ("BUY", "SELL"):
             self._reset_trigger()
+            self.log(self._entry_summary(ctx, ov, note="[manual override]"))
             return Decision.open(ov, self.lot_for(1))
 
         # Otherwise require BOTH the 5m bias AND the 1m pullback/reclaim trigger.
@@ -237,7 +265,11 @@ class BasketScalpEmaPullback(GridBasketScalp):
             return Decision.hold(f"{direction} bias — awaiting 1m pullback/reclaim")
         # Anti-chasing: skip if price is already stretched too far from the 5m EMA20.
         if self._too_extended(ctx, direction):
+            self.log(f"SKIP {direction} @ {ctx.mid:.3f} overextended "
+                     f"(>{self.stretch_atr} ATR from {self.bias_tf} EMA{self.bias_ema_slow})")
             return Decision.hold(
                 f"{direction} trigger — skipped, overextended (>{self.stretch_atr} ATR "
                 f"from {self.bias_tf} EMA{self.bias_ema_slow})")
+        # Entry confirmed — log the full bias + trigger audit line, then open.
+        self.log(self._entry_summary(ctx, direction))
         return Decision.open(direction, self.lot_for(1))
