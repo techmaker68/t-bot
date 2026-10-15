@@ -181,7 +181,7 @@ class TradingEngine:
     def queue_command(self, kind, direction=None, count=1):
         """Queue a manual action executed on the next loop tick. For 'open',
         `count` opens that many same-side legs in ONE tick (a true burst)."""
-        if kind not in ("open", "close"):
+        if kind not in ("open", "close", "recovery"):
             return
         d = direction if direction in ("BUY", "SELL") else None
         try:
@@ -536,8 +536,16 @@ class TradingEngine:
         # takes priority; the strategy resumes next tick with fresh state.
         cmd = self._next_command()
         if cmd is not None:
-            self._run_command(cmd, symbol, positions, pnl)
-            return
+            if cmd[0] == "recovery":
+                # Route a manual recovery-burst request THROUGH the strategy so it is
+                # gated by the entry guards and the leg cap (not opened directly).
+                fn = getattr(self.strategy, "request_recovery_burst", None)
+                if fn is not None:
+                    fn()
+                # fall through to evaluate() so the strategy opens the burst itself
+            else:
+                self._run_command(cmd, symbol, positions, pnl)
+                return
 
         trend_override = self._read_trend_override()
         price_range = self._read_price_range()

@@ -494,22 +494,12 @@ function closeBasket(){
   if(confirm('Close the current basket now? (engine keeps running)'))
     post('/api/close');
 }
-// Manually inject ONE more same-direction recovery scalp leg. The running
-// layered strategy adopts any non-parked leg into the recovery group, so this
-// just opens a leg in the basket's direction. Soft ceiling guards against
-// averaging deep into a loser on a live account (bypasses the strategy's cap).
-const RECOVERY_LEG_CEIL = 24;
+// Arm ONE manual recovery burst. This routes THROUGH the strategy (/api/recovery):
+// the burst opens only while a basket is parked, is gated by the entry guards
+// (support/room + RSI), and is capped at the strategy's hard leg limit — so clicking
+// can no longer pile a basket up past the cap. One click = one guarded burst.
 function addRecoveryLeg(){
-  const btn = document.getElementById('addrecov');
-  const dir = btn.dataset.dir || '';
-  const count = Number(btn.dataset.count || 0);
-  const burst = Math.max(1, Number(btn.dataset.burst || 6));
-  if(!dir) return;                        // no active basket direction
-  // Silent ceiling clamp: open a full burst, but never past the leg ceiling.
-  const room = RECOVERY_LEG_CEIL - count;
-  if(room <= 0) return;                   // at ceiling -> do nothing (button is disabled)
-  const n = Math.min(burst, room);
-  post('/api/order/'+dir.toLowerCase()+'?count='+n);
+  post('/api/recovery');
 }
 function pauseToggle(){ post('/api/pause/toggle'); }
 let rangeFocused=false;   // don't overwrite the inputs while the user types
@@ -840,21 +830,19 @@ async function refresh(){
     document.getElementById('rv_recov').innerHTML =
        ui.recovery_count+' legs · '+mny(ui.recovery_pnl)+' <span class=m>/ scalps at +$'+ui.recovery_target+'</span>';
     document.getElementById('rv_banked').innerHTML = mny(ui.recovery_banked);
+    // The button now ARMS a guarded recovery burst (routed via the strategy); it
+    // opens one burst (recovery_legs) when the group is empty and the guards pass,
+    // never past the hard cap. Disable only when the recovery group is already full.
     const arb = document.getElementById('addrecov');
-    const cnt = Number(st.basket_count || 0);
-    const burst = Math.max(1, Number(ui.recovery_legs || 6));
-    arb.dataset.dir = st.basket_direction || '';
-    arb.dataset.count = cnt;
-    arb.dataset.burst = burst;
-    const room = RECOVERY_LEG_CEIL - cnt;
-    const atCeil = room <= 0;
-    const willAdd = Math.min(burst, Math.max(0, room));
-    arb.disabled = atCeil;
-    arb.style.opacity = atCeil ? '.45' : '1';
-    arb.style.cursor = atCeil ? 'not-allowed' : 'pointer';
-    arb.textContent = atCeil ? '+ Add recovery burst' : ('+ Add recovery burst (+'+willAdd+')');
+    const rcnt = Number(ui.recovery_count || 0);
+    const rmax = Math.max(1, Number(ui.recovery_legs || 6));
+    const full = rcnt >= rmax;
+    arb.disabled = full;
+    arb.style.opacity = full ? '.45' : '1';
+    arb.style.cursor = full ? 'not-allowed' : 'pointer';
+    arb.textContent = '+ Add recovery burst';
     document.getElementById('addrecov_hint').textContent =
-       atCeil ? ('ceiling '+RECOVERY_LEG_CEIL+' reached') : (cnt+' / '+RECOVERY_LEG_CEIL+' legs');
+       full ? ('recovery full ('+rcnt+'/'+rmax+')') : ('recovery '+rcnt+'/'+rmax+' · guarded, click to add');
   } else { rb.style.display='none'; }
   // When STOPPED, the engine isn't computing anything, so fall back to the
   // on-demand trend probe (lastProbe) for trend/price/spread/symbol.
@@ -1463,6 +1451,21 @@ def api_order(side):
             count = 1
         eng.queue_command("open", direction, count)
         _log_sink(f"[UI] Manual {direction} x{count} order queued.")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/recovery", methods=["POST"])
+def api_recovery():
+    """Arm ONE manual recovery burst (layered strategy). Unlike /api/order it does
+    NOT open legs directly — it routes through the strategy, which opens the burst
+    only while a basket is parked and the entry guards (support/room + RSI) pass, and
+    never past the hard leg cap. Safe to click repeatedly; no basket bloat."""
+    with _lock:
+        eng = _need_engine()
+        if eng is None:
+            return jsonify({"ok": False, "msg": "engine not running"})
+        eng.queue_command("recovery")
+        _log_sink("[UI] Recovery burst requested (guarded, routed via strategy).")
     return jsonify({"ok": True})
 
 

@@ -79,11 +79,20 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
     # than recovery_trigger, or the basket would close before parking. Last line.
     basket_stop = -400.0
 
+    # RECOVERY OPENING — auto vs manual. When False (default), reaching
+    # recovery_trigger only PARKS the stuck basket; it does NOT auto-open recovery
+    # scalps. A recovery burst then opens ONLY when you click "Add recovery burst"
+    # (engine -> request_recovery_burst() sets _pending_recovery), and each burst is
+    # gated by the SAME entry guards (support/room + RSI) as a fresh basket. Set True
+    # to restore the old behavior (auto-scalp continuously while parked).
+    recovery_auto_open = False
+
     def __init__(self, config):
         super().__init__(config)
         self._in_recovery = False      # True once a basket has been parked
         self._parked = set()           # tickets of the parked (stuck) group
         self._closing_recovery = False # latch: finish closing the recovery group
+        self._pending_recovery = False # a manual "Add recovery burst" is requested
         # Trailing-profit peak/arm state, tracked separately for the normal basket
         # and the current recovery scalp group.
         self._norm_peak = 0.0
@@ -144,10 +153,19 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
             self._in_recovery = True
             self._save_state()
 
+    def request_recovery_burst(self, n=1):
+        """Manual 'Add recovery burst': arm a single recovery burst. It opens on the
+        next tick(s) ONLY while a basket is parked and the entry guards pass, so the
+        guards (support/room + RSI) gate manual recovery legs too. Ignored when not
+        parked (there is nothing to recover)."""
+        if self._in_recovery:
+            self._pending_recovery = True
+
     def _reset_recovery(self):
         self._in_recovery = False
         self._parked = set()
         self._closing_recovery = False
+        self._pending_recovery = False
         self._reset_trail_norm()
         self._reset_trail_recov()
         self._save_state()
@@ -308,8 +326,20 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
                                     burst=want)
             return Decision.hold(
                 f"parked {parked_pnl:+.0f} / recovery riding {recov_pnl:+.1f}")
-        # No recovery legs open -> start a fresh recovery BURST (all legs at once).
+        # No recovery legs open. Opening a fresh recovery BURST is MANUAL: only on a
+        # click ("Add recovery burst" -> _pending_recovery) unless recovery_auto_open
+        # is True. And it is gated by the SAME entry guards as a new basket.
+        if not (self.recovery_auto_open or self._pending_recovery):
+            return Decision.hold(f"parked {parked_pnl:+.0f} (click Add recovery to scalp)")
+        blocked, why = self._guard_block(ctx, direction)
+        if blocked:
+            getattr(self, "log", lambda _m: None)(
+                f"recovery {direction} held @ {ctx.mid:.3f} — {why}")
+            return Decision.hold(f"parked {parked_pnl:+.0f} (recovery held — {why})")
         want = min(int(self.recovery_legs), cap - ctx.count)
         if want <= 0:
+            self._pending_recovery = False
             return Decision.hold(f"parked {parked_pnl:+.0f} (leg cap {cap} reached)")
+        self._pending_recovery = False          # consume the manual request
+        self._reset_trail_recov()               # fresh recovery group trails clean
         return Decision.add(direction, self.lot_for(ctx.count + 1), burst=want)
