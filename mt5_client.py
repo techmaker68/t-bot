@@ -183,6 +183,43 @@ def atr_at(symbol, period, timeframe):
     return sum(trs) / len(trs) if trs else None
 
 
+def recent_bars_at(symbol, timeframe, n):
+    """The last `n` COMPLETED bars on an EXPLICIT timeframe (skipping the forming
+    bar), oldest->newest, each a dict(time, open, high, low, close). For strategies
+    that need a window of bars (e.g. support/resistance levels). None if unavailable.
+    Additive helper; nothing else calls it."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, n)   # 1 = skip forming bar
+    if rates is None or len(rates) < 1:
+        return None
+    return [{"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+             "low": float(r["low"]), "close": float(r["close"])} for r in rates]
+
+
+def rsi_at(symbol, period, timeframe):
+    """Wilder's RSI(`period`) on an EXPLICIT timeframe, COMPLETED bars only. Returns
+    0..100 or None. ~<30 = oversold (down-move exhausted), ~>70 = overbought.
+    Additive helper for strategies; nothing else calls it."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    rates = mt5.copy_rates_from_pos(symbol, tf, 1, period * 5 + 1)   # skip forming bar
+    if rates is None or len(rates) < period + 1:
+        return None
+    closes = [float(r["close"]) for r in rates]
+    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    ag = sum(d for d in deltas[:period] if d > 0) / period
+    al = sum(-d for d in deltas[:period] if d < 0) / period
+    for d in deltas[period:]:                                       # Wilder smoothing
+        ag = (ag * (period - 1) + (d if d > 0 else 0.0)) / period
+        al = (al * (period - 1) + (-d if d < 0 else 0.0)) / period
+    if al == 0:
+        return 100.0
+    return 100.0 - 100.0 / (1.0 + ag / al)
+
+
 def atr(symbol, period):
     """Average True Range over the last `period` COMPLETED bars on config.TIMEFRAME.
 

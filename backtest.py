@@ -208,6 +208,40 @@ class _SimMT5:
             trs.append(max(h - l, abs(h - pc), abs(l - pc)))
         return sum(trs) / len(trs) if trs else None
 
+    def recent_bars_at(self, symbol, timeframe, n):
+        tf_sec = _TF_SEC.get(timeframe)
+        if tf_sec is None:
+            return None
+        if tf_sec == self._base_sec:
+            lo = max(0, self.i - n + 1)                # bar i = last completed
+            return [dict(self._bars[j]) for j in range(lo, self.i + 1)]
+        if tf_sec < self._base_sec:
+            return None
+        bars = self._agg_completed(tf_sec)
+        return [dict(b) for b in bars[-n:]] if bars else None
+
+    def rsi_at(self, symbol, period, timeframe):
+        tf_sec = _TF_SEC.get(timeframe)
+        if tf_sec is None:
+            return None
+        if tf_sec == self._base_sec:
+            closes = [b["close"] for b in self._bars[:self.i + 1]]
+        elif tf_sec < self._base_sec:
+            return None
+        else:
+            closes = [b["close"] for b in self._agg_completed(tf_sec)]
+        if len(closes) < period + 1:
+            return None
+        deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+        ag = sum(d for d in deltas[:period] if d > 0) / period
+        al = sum(-d for d in deltas[:period] if d < 0) / period
+        for d in deltas[period:]:
+            ag = (ag * (period - 1) + (d if d > 0 else 0.0)) / period
+            al = (al * (period - 1) + (-d if d < 0 else 0.0)) / period
+        if al == 0:
+            return 100.0
+        return 100.0 - 100.0 / (1.0 + ag / al)
+
 
 
 class _Tick:

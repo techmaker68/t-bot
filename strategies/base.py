@@ -119,6 +119,19 @@ class Context:
         fn = getattr(self._mt5c, "atr_at", None)
         return fn(self.symbol, period, timeframe) if fn else None
 
+    def bars_at(self, timeframe, n):
+        """The last `n` COMPLETED bars (oldest->newest) on an EXPLICIT timeframe,
+        each a dict(time, open, high, low, close). For support/resistance scans.
+        None if unavailable."""
+        fn = getattr(self._mt5c, "recent_bars_at", None)
+        return fn(self.symbol, timeframe, n) if fn else None
+
+    def rsi_at(self, period, timeframe):
+        """Wilder's RSI(`period`) on an EXPLICIT timeframe (0..100). ~<30 oversold,
+        ~>70 overbought. For momentum/exhaustion filters. None if unavailable."""
+        fn = getattr(self._mt5c, "rsi_at", None)
+        return fn(self.symbol, period, timeframe) if fn else None
+
     def trend_close(self, shift=0):
         """Close of the latest fully-formed candle, for 'candle closed above/below
         a line' trend rules. Falls back to the live mid if unavailable."""

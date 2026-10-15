@@ -73,17 +73,45 @@ class BasketScalpEmaPullback(GridBasketScalp):
     # Because entries are selective (fewer baskets), aim for more per basket: let a
     # basket RUN instead of closing at a fixed +$ target. Once combined profit
     # reaches `trail_arm`, arm the trail; then close when it gives back
-    # `trail_giveback` from its peak. So a basket that reaches +$3 and keeps going
-    # locks in near its high; one that reaches +$3 then fades $1 closes at +$2.
+    # `trail_giveback` from its peak. So a basket that reaches +$3.5 and keeps going
+    # locks in near its high; one that reaches +$3.5 then fades $1 closes at +$2.5.
     # trail_giveback = 0 -> trailing OFF (fall back to the fixed profit_target).
     # FLOOR: once a basket has been green by `trail_floor`, lock it — if it falls
-    # back to the floor it closes there (so a basket that reaches +$2.9 but never
-    # arms the trail still banks ~+$2 instead of riding back to the stop). Once the
-    # trail arms (+$3), its peak-giveback lock takes over (always >= the floor).
+    # back to the floor it closes there (so a basket that reaches +$3.4 but never
+    # arms the trail still banks ~+$2.5 instead of riding back to the stop). Once the
+    # trail arms (+$3.5), its peak-giveback lock takes over (always >= the floor).
     # Below the floor there is still NO lock (it rides). trail_floor = 0 -> no floor.
-    trail_arm = 3.0
+    # INVARIANT: keep trail_arm - trail_giveback >= trail_floor, else an armed basket
+    # could exit BELOW the floor (a higher peak banking less). Here 3.5 - 1.0 = 2.5.
+    # NOTE: the floor is a P&L TRIGGER on floating P&L, not a guaranteed fill — on a
+    # fast reversal the 1s loop and the 6-leg market close land the realized below
+    # it. Raising the floor lifts where the trigger fires, so realized lands higher.
+    trail_arm = 3.5
     trail_giveback = 1.0
-    trail_floor = 2.0
+    trail_floor = 2.5
+
+    # --- SUPPORT / ROOM GUARD (don't short into a support zone / at a new low) ---
+    # Reconstructed from the live data: the baskets that blew up were SELLs opened
+    # right at the bottom of the recent range (a support zone) where price then
+    # reversed UP. This gate skips a short when price is already at/through the recent
+    # range low (a fresh new low) OR has too little price room DOWN to the nearest
+    # swing-low support; it mirror-blocks longs into resistance. LOOSE by design:
+    # tuning showed a tight threshold just bleeds normal winners — its value is
+    # blocking the rare "short the bottom" disaster. require_room = False -> off.
+    require_room = True
+    support_tf = "M15"          # timeframe for the support/resistance scan
+    support_lookback = 16       # bars to scan (16 x M15 = ~4h)
+    support_strength = 2        # swing pivot: low < this many bars on EACH side
+    support_buffer = 2.0        # min price room ($) to support/resistance, else skip
+
+    # --- RSI EXHAUSTION FILTER (don't short oversold / buy overbought) ---
+    # Oversold = the down-move is exhausted and likely to bounce — exactly when a
+    # fresh short gets trapped; overbought mirrors for longs. use_rsi = False -> off.
+    use_rsi = True
+    rsi_tf = "M5"
+    rsi_period = 14
+    rsi_oversold = 28.0         # skip SELL when RSI below this
+    rsi_overbought = 72.0       # skip BUY  when RSI above this
 
     def __init__(self, config):
         super().__init__(config)
@@ -118,6 +146,14 @@ class BasketScalpEmaPullback(GridBasketScalp):
         if cur and prev:
             ref = f"prev-high {f(prev.get('high'))}" if direction == "BUY" else f"prev-low {f(prev.get('low'))}"
             parts.append(f"| 1m: reclaim close {f(cur.get('close'))} vs EMA9 {f(e9)}, {ref}")
+        lvl, _nx = self._support_level(ctx, direction)
+        if isinstance(lvl, float):
+            room = (ctx.mid - lvl) if direction == "SELL" else (lvl - ctx.mid)
+            kind = "supp" if direction == "SELL" else "res"
+            parts.append(f"| room {room:+.2f} to {kind} {f(lvl)}")
+        rv = ctx.rsi_at(self.rsi_period, self.rsi_tf)
+        if isinstance(rv, (int, float)):
+            parts.append(f"| RSI {rv:.0f}")
         return " ".join(parts)
 
     # -- 5m bias --------------------------------------------------------------
@@ -240,6 +276,62 @@ class BasketScalpEmaPullback(GridBasketScalp):
         dist = (ctx.mid - es) if direction == "BUY" else (es - ctx.mid)
         return dist > s * atr
 
+    # -- support / room guard -------------------------------------------------
+    def _support_level(self, ctx, direction):
+        """Nearest support BELOW price (for SELL) / resistance ABOVE (for BUY) in the
+        recent support_tf window: the best swing pivot in that direction, else the
+        range extreme. Returns (level, new_extreme). new_extreme = price is already
+        at/through the range edge (a fresh low for SELL / high for BUY). (None, False)
+        if there is not enough data (so the guard does not block)."""
+        s = self.support_strength
+        bars = ctx.bars_at(self.support_tf, self.support_lookback)
+        if not bars or len(bars) < (2 * s + 1):
+            return None, False
+        price = ctx.mid
+        if direction == "SELL":
+            lows = [bars[i]["low"] for i in range(s, len(bars) - s)
+                    if all(bars[i]["low"] <= bars[i + k]["low"]
+                           for k in range(-s, s + 1) if k)]
+            rng_low = min(b["low"] for b in bars)
+            below = [lo for lo in lows if lo < price]
+            return (max(below) if below else rng_low), (price <= rng_low)
+        highs = [bars[i]["high"] for i in range(s, len(bars) - s)
+                 if all(bars[i]["high"] >= bars[i + k]["high"]
+                        for k in range(-s, s + 1) if k)]
+        rng_high = max(b["high"] for b in bars)
+        above = [hi for hi in highs if hi > price]
+        return (min(above) if above else rng_high), (price >= rng_high)
+
+    def _no_room(self, ctx, direction):
+        """(blocked, why): block a SELL opened into support / at a new low (mirror for
+        BUY). Too little price room to the nearest level, or already at the range edge."""
+        if not getattr(self, "require_room", False):
+            return False, ""
+        level, new_extreme = self._support_level(ctx, direction)
+        if level is None:
+            return False, ""                       # no data -> don't block
+        if new_extreme:
+            return True, f"at a new {'low' if direction == 'SELL' else 'high'}"
+        room = (ctx.mid - level) if direction == "SELL" else (level - ctx.mid)
+        if room < self.support_buffer:
+            lvl = "support" if direction == "SELL" else "resistance"
+            return True, f"only ${room:.2f} to {lvl} {level:.2f} (need ${self.support_buffer:.2f})"
+        return False, ""
+
+    def _rsi_block(self, ctx, direction):
+        """(blocked, why): block a SELL when oversold / a BUY when overbought (the move
+        is exhausted against a fresh entry). None RSI -> don't block."""
+        if not getattr(self, "use_rsi", False):
+            return False, ""
+        r = ctx.rsi_at(self.rsi_period, self.rsi_tf)
+        if r is None:
+            return False, ""
+        if direction == "SELL" and r < self.rsi_oversold:
+            return True, f"RSI {r:.0f} < {self.rsi_oversold:.0f} oversold"
+        if direction == "BUY" and r > self.rsi_overbought:
+            return True, f"RSI {r:.0f} > {self.rsi_overbought:.0f} overbought"
+        return False, ""
+
     # -- decision -------------------------------------------------------------
     def evaluate(self, ctx):
         # An OPEN basket is managed with the trailing exit + safety stop + top-up.
@@ -270,6 +362,16 @@ class BasketScalpEmaPullback(GridBasketScalp):
             return Decision.hold(
                 f"{direction} trigger — skipped, overextended (>{self.stretch_atr} ATR "
                 f"from {self.bias_tf} EMA{self.bias_ema_slow})")
+        # Support/room guard: don't short into support / at a new low (mirror longs).
+        blocked, why = self._no_room(ctx, direction)
+        if blocked:
+            self.log(f"SKIP {direction} @ {ctx.mid:.3f} — {why}")
+            return Decision.hold(f"{direction} trigger — skipped, {why}")
+        # RSI exhaustion guard: don't short oversold / buy overbought.
+        rblocked, rwhy = self._rsi_block(ctx, direction)
+        if rblocked:
+            self.log(f"SKIP {direction} @ {ctx.mid:.3f} — {rwhy}")
+            return Decision.hold(f"{direction} trigger — skipped, {rwhy}")
         # Entry confirmed — log the full bias + trigger audit line, then open.
         self.log(self._entry_summary(ctx, direction))
         return Decision.open(direction, self.lot_for(1))
