@@ -34,10 +34,11 @@ never fires and you get no trades.
 """
 
 from .grid_basket_scalp import GridBasketScalp
+from .entry_guards import EntryGuards
 from .base import Decision
 
 
-class BasketScalpEmaPullback(GridBasketScalp):
+class BasketScalpEmaPullback(EntryGuards, GridBasketScalp):
     key = "basket_scalp_ema_pullback"
     name = "Basket Scalp — EMA Pullback (5m bias / 1m trigger)"
     description = ("Basket scalper with a selective multi-timeframe entry: a 5m "
@@ -90,28 +91,13 @@ class BasketScalpEmaPullback(GridBasketScalp):
     trail_giveback = 1.0
     trail_floor = 2.5
 
-    # --- SUPPORT / ROOM GUARD (don't short into a support zone / at a new low) ---
-    # Reconstructed from the live data: the baskets that blew up were SELLs opened
-    # right at the bottom of the recent range (a support zone) where price then
-    # reversed UP. This gate skips a short when price is already at/through the recent
-    # range low (a fresh new low) OR has too little price room DOWN to the nearest
-    # swing-low support; it mirror-blocks longs into resistance. LOOSE by design:
-    # tuning showed a tight threshold just bleeds normal winners — its value is
-    # blocking the rare "short the bottom" disaster. require_room = False -> off.
+    # --- ENTRY GUARDS (support/room + RSI) — see strategies/entry_guards.py ---
+    # Reconstructed from live data: baskets opened at the bottom of the recent range
+    # (into support) reversed hard. These turn ON the shared guards — don't short
+    # into support / a new low / when oversold (mirror for longs). Thresholds
+    # (support_tf/buffer, rsi_*) default from the mixin; override here to tune.
     require_room = True
-    support_tf = "M15"          # timeframe for the support/resistance scan
-    support_lookback = 16       # bars to scan (16 x M15 = ~4h)
-    support_strength = 2        # swing pivot: low < this many bars on EACH side
-    support_buffer = 2.0        # min price room ($) to support/resistance, else skip
-
-    # --- RSI EXHAUSTION FILTER (don't short oversold / buy overbought) ---
-    # Oversold = the down-move is exhausted and likely to bounce — exactly when a
-    # fresh short gets trapped; overbought mirrors for longs. use_rsi = False -> off.
     use_rsi = True
-    rsi_tf = "M5"
-    rsi_period = 14
-    rsi_oversold = 28.0         # skip SELL when RSI below this
-    rsi_overbought = 72.0       # skip BUY  when RSI above this
 
     def __init__(self, config):
         super().__init__(config)
@@ -276,61 +262,7 @@ class BasketScalpEmaPullback(GridBasketScalp):
         dist = (ctx.mid - es) if direction == "BUY" else (es - ctx.mid)
         return dist > s * atr
 
-    # -- support / room guard -------------------------------------------------
-    def _support_level(self, ctx, direction):
-        """Nearest support BELOW price (for SELL) / resistance ABOVE (for BUY) in the
-        recent support_tf window: the best swing pivot in that direction, else the
-        range extreme. Returns (level, new_extreme). new_extreme = price is already
-        at/through the range edge (a fresh low for SELL / high for BUY). (None, False)
-        if there is not enough data (so the guard does not block)."""
-        s = self.support_strength
-        bars = ctx.bars_at(self.support_tf, self.support_lookback)
-        if not bars or len(bars) < (2 * s + 1):
-            return None, False
-        price = ctx.mid
-        if direction == "SELL":
-            lows = [bars[i]["low"] for i in range(s, len(bars) - s)
-                    if all(bars[i]["low"] <= bars[i + k]["low"]
-                           for k in range(-s, s + 1) if k)]
-            rng_low = min(b["low"] for b in bars)
-            below = [lo for lo in lows if lo < price]
-            return (max(below) if below else rng_low), (price <= rng_low)
-        highs = [bars[i]["high"] for i in range(s, len(bars) - s)
-                 if all(bars[i]["high"] >= bars[i + k]["high"]
-                        for k in range(-s, s + 1) if k)]
-        rng_high = max(b["high"] for b in bars)
-        above = [hi for hi in highs if hi > price]
-        return (min(above) if above else rng_high), (price >= rng_high)
-
-    def _no_room(self, ctx, direction):
-        """(blocked, why): block a SELL opened into support / at a new low (mirror for
-        BUY). Too little price room to the nearest level, or already at the range edge."""
-        if not getattr(self, "require_room", False):
-            return False, ""
-        level, new_extreme = self._support_level(ctx, direction)
-        if level is None:
-            return False, ""                       # no data -> don't block
-        if new_extreme:
-            return True, f"at a new {'low' if direction == 'SELL' else 'high'}"
-        room = (ctx.mid - level) if direction == "SELL" else (level - ctx.mid)
-        if room < self.support_buffer:
-            lvl = "support" if direction == "SELL" else "resistance"
-            return True, f"only ${room:.2f} to {lvl} {level:.2f} (need ${self.support_buffer:.2f})"
-        return False, ""
-
-    def _rsi_block(self, ctx, direction):
-        """(blocked, why): block a SELL when oversold / a BUY when overbought (the move
-        is exhausted against a fresh entry). None RSI -> don't block."""
-        if not getattr(self, "use_rsi", False):
-            return False, ""
-        r = ctx.rsi_at(self.rsi_period, self.rsi_tf)
-        if r is None:
-            return False, ""
-        if direction == "SELL" and r < self.rsi_oversold:
-            return True, f"RSI {r:.0f} < {self.rsi_oversold:.0f} oversold"
-        if direction == "BUY" and r > self.rsi_overbought:
-            return True, f"RSI {r:.0f} > {self.rsi_overbought:.0f} overbought"
-        return False, ""
+    # support/room guard + RSI filter are inherited from EntryGuards (mixin).
 
     # -- decision -------------------------------------------------------------
     def evaluate(self, ctx):

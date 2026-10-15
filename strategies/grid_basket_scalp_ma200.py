@@ -42,3 +42,10 @@ class GridBasketScalpMA200(GridBasketScalpLayered):
     # Slow trend: 200-bar SMA on config.TIMEFRAME (~16.7h on M5). Everything else —
     # the entire layered recovery — is inherited from GridBasketScalpLayered.
     trend_ma_period = 200
+
+    # ENTRY GUARDS: RSI only. The support/room ("don't short a new low") guard fights
+    # a strong trend-follower — in a steady MA200 downtrend price makes new lows as it
+    # continues, so vetoing them throws away the best trend entries (backtest: support
+    # guard made MA200 much worse, RSI helped). So turn the support guard OFF here and
+    # keep the RSI exhaustion filter (inherited use_rsi=True).
+    require_room = False

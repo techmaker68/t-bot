@@ -40,10 +40,11 @@ import os
 import json
 
 from .grid_basket_scalp import GridBasketScalp
+from .entry_guards import EntryGuards
 from .base import Decision
 
 
-class GridBasketScalpLayered(GridBasketScalp):
+class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
     key = "grid_basket_scalp_layered"
     name = "Grid Basket Scalp — Layered Recovery"
     description = ("When a basket gets stuck at a big loss it is PARKED and a "
@@ -51,6 +52,13 @@ class GridBasketScalpLayered(GridBasketScalp):
                   "(+$ target, reopen) while the parked one waits for price to "
                   "return. Range-harvesting; bounded leg count + wide catastrophe "
                   "stop. Demo only.")
+
+    # ENTRY GUARDS (support/room + RSI) — see strategies/entry_guards.py. Don't open
+    # a NEW basket into support / at a new low / when oversold (mirror for longs);
+    # inherited by GridBasketScalpMA200. Thresholds default from the mixin; override
+    # here (support_buffer, rsi_*) to tune. Set either flag False to turn it off.
+    require_room = True
+    use_rsi = True
 
     recovery_trigger = -50.0   # combined floating $ that PARKS the basket + starts recovery
     recovery_legs = 6          # legs in each recovery sub-basket
@@ -212,10 +220,18 @@ class GridBasketScalpLayered(GridBasketScalp):
             self._restored = True
             self._restore_from(ctx)
 
-        # Flat -> no recovery context; open normally (confirm / window / burst).
+        # Flat -> no recovery context; open normally (confirm / window / burst), but
+        # VETO the open if an entry guard blocks it (support/room + RSI exhaustion).
         if ctx.count == 0:
             self._reset_recovery()
-            return super().evaluate(ctx)
+            d = super().evaluate(ctx)
+            if d.kind == Decision.OPEN:
+                blocked, why = self._guard_block(ctx, d.direction)
+                if blocked:
+                    getattr(self, "log", lambda _m: None)(
+                        f"SKIP {d.direction} @ {ctx.mid:.3f} — {why}")
+                    return Decision.hold(f"{d.direction} open skipped — {why}")
+            return d
 
         target = self._p("profit_target", "PROFIT_TARGET")
         stop = self._p("basket_stop", "BASKET_STOP")
