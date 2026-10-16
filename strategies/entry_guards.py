@@ -38,9 +38,9 @@ class EntryGuards:
     rsi_overbought = 72.0       # skip BUY  when RSI above this
 
     def _support_level(self, ctx, direction):
-        """Nearest support BELOW price (for SELL) / resistance ABOVE (for BUY) in the
-        recent support_tf window: the best swing pivot in that direction, else the
-        range extreme. Returns (level, new_extreme). new_extreme = price is already
+        """The recent swing level that matters for `direction` and is CLOSEST to price
+        (above OR below): a swing LOW (support) for a SELL, a swing HIGH (resistance)
+        for a BUY. Returns (level, new_extreme). new_extreme = price is already
         at/through the range edge (a fresh low for SELL / high for BUY). (None, False)
         if there is not enough data (so the guard does not block)."""
         s = self.support_strength
@@ -49,22 +49,27 @@ class EntryGuards:
             return None, False
         price = ctx.mid
         if direction == "SELL":
-            lows = [bars[i]["low"] for i in range(s, len(bars) - s)
-                    if all(bars[i]["low"] <= bars[i + k]["low"]
-                           for k in range(-s, s + 1) if k)]
-            rng_low = min(b["low"] for b in bars)
-            below = [lo for lo in lows if lo < price]
-            return (max(below) if below else rng_low), (price <= rng_low)
-        highs = [bars[i]["high"] for i in range(s, len(bars) - s)
-                 if all(bars[i]["high"] >= bars[i + k]["high"]
-                        for k in range(-s, s + 1) if k)]
-        rng_high = max(b["high"] for b in bars)
-        above = [hi for hi in highs if hi > price]
-        return (min(above) if above else rng_high), (price >= rng_high)
+            levels = [bars[i]["low"] for i in range(s, len(bars) - s)
+                      if all(bars[i]["low"] <= bars[i + k]["low"]
+                             for k in range(-s, s + 1) if k)]
+            rng = min(b["low"] for b in bars)
+            new_extreme = price <= rng
+        else:
+            levels = [bars[i]["high"] for i in range(s, len(bars) - s)
+                      if all(bars[i]["high"] >= bars[i + k]["high"]
+                             for k in range(-s, s + 1) if k)]
+            rng = max(b["high"] for b in bars)
+            new_extreme = price >= rng
+        if not levels:
+            return rng, new_extreme
+        return min(levels, key=lambda v: abs(v - price)), new_extreme
 
     def _no_room(self, ctx, direction):
-        """(blocked, why): block a SELL opened into support / at a new low (mirror for
-        BUY). Too little price room to the nearest level, or already at the range edge."""
+        """(blocked, why): block an entry HUGGING a recent swing level — a SELL within
+        `support_buffer` of a support (shorting into it, OR just after a FALSE-break
+        below it), a BUY within `support_buffer` of a resistance — or already at the
+        range extreme (a new low/high). Treats the level as a ZONE (either side), so a
+        fresh break no longer flips 'skip' to 'allow'. Clear of the zone -> allowed."""
         if not getattr(self, "require_room", False):
             return False, ""
         level, new_extreme = self._support_level(ctx, direction)
@@ -72,10 +77,12 @@ class EntryGuards:
             return False, ""                       # no data -> don't block
         if new_extreme:
             return True, f"at a new {'low' if direction == 'SELL' else 'high'}"
-        room = (ctx.mid - level) if direction == "SELL" else (level - ctx.mid)
-        if room < self.support_buffer:
+        dist = abs(ctx.mid - level)
+        if dist < self.support_buffer:
             lvl = "support" if direction == "SELL" else "resistance"
-            return True, f"only ${room:.2f} to {lvl} {level:.2f} (need ${self.support_buffer:.2f})"
+            where = "below" if ((direction == "SELL") == (ctx.mid < level)) else "above"
+            return True, (f"${dist:.2f} {where} {lvl} {level:.2f} "
+                          f"(need ${self.support_buffer:.2f} clear)")
         return False, ""
 
     def _rsi_block(self, ctx, direction):

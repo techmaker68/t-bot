@@ -163,7 +163,7 @@ DASHBOARD_PORT = 5000
 
 # Blank = no login (fine for local/RDP use). Set a shared password to require a
 # login on EVERY page/route — do this whenever DASHBOARD_HOST is not 127.0.0.1.
-DASHBOARD_PASSWORD = "tradebot666"
+DASHBOARD_PASSWORD = "895843fF4"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
