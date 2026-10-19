@@ -114,7 +114,13 @@ BASKET_STOP = -10.0
 # unaffected (separate processes). Set a limit to 0 to turn THAT limit OFF.
 DAILY_PROFIT_TARGET = 25.0   # stop new baskets after +$ realized today; 0 = OFF
 DAILY_LOSS_LIMIT    = 0.0    # stop new baskets after -$ realized today (negative); 0 = OFF
-DAILY_RESET_HOUR_PKT = 14    # daily reset at this PKT hour (14 = 2pm, market close)
+DAILY_RESET_HOUR_PKT = 8     # the daily cycle boundary (PKT): the realized counter
+                             # zeroes here AND a target-stopped instance RESUMES here.
+                             # 8 = 8am PKT, so after hitting the target an instance waits
+                             # until 8am next day, then scalps again until the target.
+                             # NOTE: this only controls reset/resume — it does NOT stop
+                             # the bot trading overnight on days it has not hit the target
+                             # (that would need a separate trading-hours window).
 
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
