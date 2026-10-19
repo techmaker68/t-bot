@@ -105,6 +105,17 @@ PROFIT_TARGET = 1.0
 # When combined P&L <= this, the bot closes everything to cap the loss.
 BASKET_STOP = -10.0
 
+# --- DAILY P&L LIMITS (per instance; each instance tracks its own) ---
+# Once the day's REALIZED P&L (sum of CLOSED baskets since the last reset) reaches
+# DAILY_PROFIT_TARGET, this instance stops opening NEW baskets for the rest of the
+# day — any basket already open is left to finish normally. DAILY_LOSS_LIMIT does the
+# same on the downside. The day resets at DAILY_RESET_HOUR_PKT (Pakistan time, UTC+5),
+# where the realized counter zeroes and trading resumes. Other instances are
+# unaffected (separate processes). Set a limit to 0 to turn THAT limit OFF.
+DAILY_PROFIT_TARGET = 25.0   # stop new baskets after +$ realized today; 0 = OFF
+DAILY_LOSS_LIMIT    = 0.0    # stop new baskets after -$ realized today (negative); 0 = OFF
+DAILY_RESET_HOUR_PKT = 14    # daily reset at this PKT hour (14 = 2pm, market close)
+
 # Trend filter: simple moving-average period on TIMEFRAME candles.
 # Price above the MA -> BUY bias. Below -> SELL bias.
 TREND_MA_PERIOD = 50
@@ -229,6 +240,9 @@ _EDITABLE = {
     "TRAIL_START":          (float, lambda v: 0 <= v <= 100,        False),
     "TRAIL_GIVEBACK":       (float, lambda v: 0 < v <= 100,         False),
     "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
+    "DAILY_PROFIT_TARGET":  (float, lambda v: v >= 0,               False),  # 0 = off
+    "DAILY_LOSS_LIMIT":     (float, lambda v: v <= 0,               False),  # 0 = off, else negative
+    "DAILY_RESET_HOUR_PKT": (int,   lambda v: 0 <= v <= 23,         False),
     "DRY_RUN":              (bool,  lambda v: True,                 False),
 }
 

@@ -11,6 +11,7 @@ The engine:
 """
 
 import os
+import json
 import time
 import datetime
 import threading
@@ -55,6 +56,11 @@ class TradingEngine:
         self._round_hedged = False     # did this round ever open an opposite trade?
         self._prev_mid = None          # mid price from the previous loop (direction)
         self._basket_closed_at = None  # time.time() the last basket finished (new-basket delay)
+
+        # -- daily P&L limits (per instance; see config.DAILY_*) --------------
+        self._daily_realized = 0.0     # REALIZED P&L since the last PKT reset
+        self._daily_done = False       # True once the day's target/loss limit is hit
+        self._daily_period = None      # current PKT trading-day key (for reset detection)
 
         # -- manual overrides / commands (set from the dashboard) ------------
         # These sit ON TOP of the strategy: when unset, nothing changes.
@@ -201,6 +207,81 @@ class TradingEngine:
     def _read_paused(self):
         with self._ctl_lock:
             return self._paused
+
+    def _pkt_day_key(self, now_utc=None):
+        """Which 'trading day' we are in, with the boundary at DAILY_RESET_HOUR_PKT
+        (Pakistan time, UTC+5) rather than midnight. Returns a date that advances
+        exactly at the reset hour, so everything between two resets shares one key."""
+        now_utc = now_utc or datetime.datetime.now(datetime.timezone.utc)
+        reset_h = int(getattr(config, "DAILY_RESET_HOUR_PKT", 14) or 0)
+        pkt = now_utc + datetime.timedelta(hours=5)          # PKT = UTC+5
+        return (pkt - datetime.timedelta(hours=reset_h)).date()
+
+    # -- daily-gate persistence (survives a restart within the same PKT day) --
+    def _daily_state_path(self):
+        ddir = getattr(config, "DATA_DIR", None) or "data"
+        return os.path.join(ddir, "daily_state.json")
+
+    def _save_daily_state(self):
+        """Persist the day's realized P&L + done flag, keyed to the PKT trading day,
+        so a mid-day RESTART resumes the same state instead of trading again."""
+        try:
+            os.makedirs(os.path.dirname(self._daily_state_path()), exist_ok=True)
+            with open(self._daily_state_path(), "w", encoding="utf-8") as f:
+                json.dump({"period": str(self._daily_period),
+                           "realized": round(self._daily_realized, 2),
+                           "done": bool(self._daily_done)}, f)
+        except OSError:
+            pass                                             # best-effort, never fatal
+
+    def _load_daily_state(self, key):
+        """Restore (realized, done) only if the saved state is for the CURRENT PKT
+        trading day; otherwise start fresh (0.0, False)."""
+        try:
+            with open(self._daily_state_path(), encoding="utf-8") as f:
+                st = json.load(f)
+            if st.get("period") == str(key):
+                return float(st.get("realized", 0.0) or 0.0), bool(st.get("done", False))
+        except (OSError, ValueError):
+            pass
+        return 0.0, False
+
+    def _update_daily_gate(self, now_utc=None):
+        """Reset the daily realized counter at the PKT reset hour, then flip
+        _daily_done when the profit target or (optional) loss limit is reached.
+        Returns True while NEW baskets are blocked for the rest of the day."""
+        key = self._pkt_day_key(now_utc)
+        if self._daily_period != key:                        # entering a trading day
+            first = self._daily_period is None
+            self._daily_period = key
+            if first:
+                # STARTUP: restore today's state from disk so a mid-day restart keeps
+                # the counter (and stays stopped if the limit was already hit).
+                self._daily_realized, self._daily_done = self._load_daily_state(key)
+                if self._daily_realized or self._daily_done:
+                    self.log(f"Daily state restored: realized {self._daily_realized:+.2f}, "
+                             f"done={self._daily_done} (since "
+                             f"{int(getattr(config,'DAILY_RESET_HOUR_PKT',14))}:00 PKT).")
+            else:                                            # a real reset crossed the hour
+                self.log(f"Daily reset ({int(getattr(config,'DAILY_RESET_HOUR_PKT',14))}:00 "
+                         f"PKT): prior day realized {self._daily_realized:+.2f}; resuming.")
+                self._daily_realized = 0.0
+                self._daily_done = False
+            self._save_daily_state()
+        tgt = float(getattr(config, "DAILY_PROFIT_TARGET", 0) or 0)
+        lim = float(getattr(config, "DAILY_LOSS_LIMIT", 0) or 0)
+        if not self._daily_done:
+            if tgt > 0 and self._daily_realized >= tgt:
+                self._daily_done = True
+                self._save_daily_state()
+                self.log(f"DAILY PROFIT TARGET hit: {self._daily_realized:+.2f} >= "
+                         f"{tgt:.2f} — no new baskets until {int(getattr(config,'DAILY_RESET_HOUR_PKT',14))}:00 PKT.")
+            elif lim < 0 and self._daily_realized <= lim:
+                self._daily_done = True
+                self._save_daily_state()
+                self.log(f"DAILY LOSS LIMIT hit: {self._daily_realized:+.2f} <= "
+                         f"{lim:.2f} — no new baskets until {int(getattr(config,'DAILY_RESET_HOUR_PKT',14))}:00 PKT.")
+        return self._daily_done
 
     def set_basket_stop(self, mode, value=None):
         """Live-set the basket stop WITHOUT a restart (applies next loop). `mode`:
@@ -550,6 +631,7 @@ class TradingEngine:
         trend_override = self._read_trend_override()
         price_range = self._read_price_range()
         paused = self._read_paused()
+        daily_done = self._update_daily_gate()   # reset at PKT hour; set after target/limit
         # Push the active $ stop onto the strategy BEFORE evaluate() so the running
         # basket's stop is current this tick.
         self._apply_basket_stop()
@@ -590,6 +672,12 @@ class TradingEngine:
             "paused": paused,
             "kill_price": self._kill_price,      # armed price kill switch (None = off)
             "kill_side": self._kill_side,        # 'above' | 'below'
+            # Daily P&L gate (per instance): realized since the PKT reset, limits, state.
+            "daily_realized": round(self._daily_realized, 2),
+            "daily_done": daily_done,
+            "daily_target": float(getattr(config, "DAILY_PROFIT_TARGET", 0) or 0),
+            "daily_loss_limit": float(getattr(config, "DAILY_LOSS_LIMIT", 0) or 0),
+            "daily_reset_pkt": int(getattr(config, "DAILY_RESET_HOUR_PKT", 14) or 0),
             **stopst,                            # basket_stop_mode / _price / _off / ...
             "dry_run": config.DRY_RUN,          # live (Config tab may toggle it)
             "config": self._config_snapshot(),  # live effective tunables
@@ -618,6 +706,13 @@ class TradingEngine:
             self.status["last_action"] = (
                 "paused — holding, no new orders" if positions
                 else "paused — no new baskets")
+            return
+        # DAILY LIMIT: once the day's target/loss limit is hit, open no NEW basket.
+        # An ALREADY-OPEN basket keeps managing (ADD/CLOSE) so it finishes normally.
+        if daily_done and decision.kind == Decision.OPEN:
+            self.status["last_action"] = (
+                f"daily limit reached ({self._daily_realized:+.2f}) — no new baskets "
+                f"until {int(getattr(config, 'DAILY_RESET_HOUR_PKT', 14))}:00 PKT")
             return
         if decision.kind == Decision.CLOSE:
             self._record_and_close(positions, pnl, decision.reason)
@@ -893,6 +988,10 @@ class TradingEngine:
         # Retain the pending round if writing fails; do not open a new one.
         store.append_trade(record)
         self.log(f"Recorded reconciled round #{record.get('id', '?')}: {total:+.2f}")
+        # Count this closed basket toward the instance's DAILY realized P&L (for the
+        # daily profit-target / loss-limit gate), and persist so a restart keeps it.
+        self._daily_realized += total
+        self._save_daily_state()
         self._round_start = None
         self._round_realized = 0.0
         self._round_opened = 0

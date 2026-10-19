@@ -199,6 +199,7 @@ PAGE = """
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
+    <div class="kv"><span title="realized P&L since the PKT reset; at the target/limit the instance stops opening NEW baskets (an open one finishes) until the reset">Daily P&amp;L</span><b id="daily" class="m">—</b></div>
     <div id="recovbox" style="display:none;border-top:1px solid var(--line);margin-top:8px;padding-top:8px">
       <div style="color:var(--amber);font-weight:700;font-size:11px;letter-spacing:.05em;margin-bottom:5px">⚑ RECOVERY MODE — parked basket + live scalps</div>
       <div class="kv"><span>Parked (stuck)</span><b id="rv_parked">—</b></div>
@@ -819,6 +820,20 @@ async function refresh(){
   document.getElementById('side').textContent =
      (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
   document.getElementById('action').textContent = st.last_action || 'idle';
+  // Daily P&L gate: realized since PKT reset, vs the target / loss limit.
+  (function(){
+    const de = document.getElementById('daily');
+    const tgt = Number(st.daily_target||0), lim = Number(st.daily_loss_limit||0);
+    if(tgt<=0 && lim>=0){ de.textContent='off'; de.className='m'; return; }
+    const r = Number(st.daily_realized||0);
+    const money=(x)=>(x>=0?'+$':'-$')+Math.abs(x).toFixed(2);
+    let parts=[money(r)];
+    if(tgt>0) parts.push('/ +$'+tgt.toFixed(0));
+    if(lim<0) parts.push('(stop -$'+Math.abs(lim).toFixed(0)+')');
+    de.textContent = parts.join(' ') + (st.daily_done ? '  — DONE for the day' : '');
+    de.className = st.daily_done ? 'g' : (r<0 ? 'r' : 'm');
+    de.style.fontWeight = st.daily_done ? '700' : '';
+  })();
   // Recovery breakdown (layered strategy): show parked vs live recovery scalps.
   const ui = st.strategy_ui || {};
   const rb = document.getElementById('recovbox');
