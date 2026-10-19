@@ -246,11 +246,12 @@ _EDITABLE = {
     "TRAIL_START":          (float, lambda v: 0 <= v <= 100,        False),
     "TRAIL_GIVEBACK":       (float, lambda v: 0 < v <= 100,         False),
     "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
-    "DAILY_PROFIT_TARGET":  (float, lambda v: v >= 0,               False),  # 0 = off
-    "DAILY_LOSS_LIMIT":     (float, lambda v: v <= 0,               False),  # 0 = off, else negative
-    "DAILY_RESET_HOUR_PKT": (int,   lambda v: 0 <= v <= 23,         False),
     "DRY_RUN":              (bool,  lambda v: True,                 False),
 }
+# NOTE: the DAILY_* settings (DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT /
+# DAILY_RESET_HOUR_PKT) are deliberately NOT in _EDITABLE. They are FLEET-WIDE and
+# live ONLY here in config.py, so one edit here governs EVERY instance (no per-instance
+# settings.json copy to keep in sync). Change them here and restart the instances.
 
 
 def editable_settings():
