@@ -65,19 +65,26 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
     recovery_target = None     # +$ to close the recovery group (None -> profit_target)
     parked_target = None       # +$ the PARKED group must recover to (None -> profit_target)
 
-    # TRAILING PROFIT (per basket): applies to BOTH the normal basket and each
-    # recovery scalp. 0 = OFF -> plain fixed target (close at +profit_target, as
-    # before). >0 = once a basket reaches its +$ target it ARMS instead of closing;
-    # it then rides higher and locks in when profit gives back this many $ from its
-    # peak. The lock is floored at the target, so trailing can only ever close for
-    # MORE than the fixed target, never less. e.g. target $2, giveback $1: a basket
-    # that spikes to +$5 closes at +$4; one that just taps +$2 and fades still
-    # closes at +$2.
-    trail_giveback = 0.0
+    # TRAILING PROFIT (per basket) — applies to BOTH the normal basket and each
+    # recovery scalp. Same ARM / FLOOR / GIVEBACK model as basket_scalp_ema_pullback:
+    #   * ARM when profit reaches trail_arm ($3). Once armed, RIDE and close when
+    #     profit gives back trail_giveback from its peak — so a basket that keeps
+    #     running banks more (peak $5, giveback $0.6 -> close $4.4).
+    #   * FLOOR (pre-arm lock): if profit climbs to trail_floor ($2.4) but NOT all
+    #     the way to the arm ($3), then fades back to the floor -> close at the floor.
+    #     i.e. "didn't reach $3, came back to $2.4 -> take $2.4".
+    #   * Below the floor there is NO lock yet (it keeps riding up, no premature take).
+    # INVARIANT: trail_arm - trail_giveback >= trail_floor (3.4 - 1.0 = 2.4), so an
+    # armed basket can never close BELOW the floor — minimum take is ~$2.4 whether a
+    # basket arms (reaches $3.4) or just floors (peaks >= $2.4 but < $3.4, then fades).
+    # trail_giveback = 0 -> trailing OFF (fall back to the flat +profit_target take).
+    trail_arm      = 3.4     # arm the trail once profit reaches this
+    trail_giveback = 1.0     # armed: close when profit gives back this from its peak
+    trail_floor    = 2.4     # pre-arm floor: lock & close here if it fades back to it
 
     # WIDE catastrophe stop on the COMBINED floating — MUST be looser (more negative)
     # than recovery_trigger, or the basket would close before parking. Last line.
-    basket_stop = -400.0
+    basket_stop = -15.0
 
     # RECOVERY OPENING — auto vs manual. When False (default), reaching
     # recovery_trigger only PARKS the stuck basket; it does NOT auto-open recovery
@@ -179,30 +186,33 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
         self._recov_armed = False
 
     def _hit_target(self, pnl, target, peak_attr, armed_attr):
-        """True when a basket should close for profit.
+        """True when a basket should close for profit (ARM / FLOOR / GIVEBACK trail).
 
-        trail_giveback<=0 -> plain fixed target (close at pnl >= target).
+        trail_giveback <= 0 -> plain fixed target (close at pnl >= target).
 
-        trail_giveback>0  -> ARM at the target, then RIDE: do NOT close at the
-        target; keep holding while profit climbs, and close only when either
-          - profit gives back `giveback` from its peak (lock in the ride), or
-          - profit fades back below the target (take ~target instead of giving the
-            win back).
-        So a basket that keeps running banks more; one that taps the target and
-        fades still closes right around the target. (The honest edge case: a basket
-        that spikes to the target then reverses in the SAME move can close a little
-        under target — the inherent cost of trailing instead of a fixed take.)"""
+        trail_giveback > 0:
+          * ARM once peak profit reaches trail_arm. Armed -> close when profit gives
+            back trail_giveback from its peak (ride the winners).
+          * PRE-ARM FLOOR: if peak reached trail_floor but not the arm, close when
+            profit fades back to the floor (lock the floor instead of giving it back).
+          * Peak below the floor -> no lock yet, keep holding (ride up).
+        trail_arm defaults to `target` if unset; trail_floor = 0 disables the floor."""
         give = getattr(self, "trail_giveback", 0.0) or 0.0
         if give <= 0:
             return pnl >= target
-        if pnl >= target:
-            setattr(self, armed_attr, True)
-        if not getattr(self, armed_attr):
-            return False
+        arm   = getattr(self, "trail_arm", None)
+        arm   = float(arm) if arm else float(target)
+        floor = float(getattr(self, "trail_floor", 0.0) or 0.0)
         if pnl > getattr(self, peak_attr):
             setattr(self, peak_attr, pnl)
         peak = getattr(self, peak_attr)
-        return pnl < target or (peak - pnl) >= give
+        if not getattr(self, armed_attr) and peak >= arm:
+            setattr(self, armed_attr, True)
+        if getattr(self, armed_attr):                 # armed: trail the peak
+            return (peak - pnl) >= give
+        if floor > 0 and peak >= floor:               # pre-arm floor lock
+            return pnl <= floor
+        return False
 
     def _t_recovery(self):
         v = getattr(self, "recovery_target", None)

@@ -64,7 +64,7 @@ class GridBasketScalpRecovery(GridBasketScalp):
     # WIDE catastrophe stop — MUST be looser (more negative) than recovery_trigger,
     # or the basket would close at the stop before recovery ever runs. This is the
     # final safety; do NOT turn it off for this strategy.
-    basket_stop = -400.0
+    basket_stop = -15.0
 
     def evaluate(self, ctx):
         # Reuse ALL of the parent's logic (confirm, entry window, exits, the first

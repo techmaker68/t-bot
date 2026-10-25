@@ -105,6 +105,11 @@ def fleet_status():
             "basket_pnl": st.get("basket_pnl"),
             "basket_direction": st.get("basket_direction"),
             "net_pnl": stats.get("total_pnl"),       # realized P&L from closed baskets
+            # Daily P&L gate (since the PKT reset): realized vs target, and done flag.
+            "daily_realized": st.get("daily_realized"),
+            "daily_target": st.get("daily_target"),
+            "daily_loss_limit": st.get("daily_loss_limit"),
+            "daily_done": st.get("daily_done"),
             "trend": st.get("trend"),                # current signal: BUY / SELL / FLAT
             "trend_override": st.get("trend_override"),
             "basket_stop_mode": st.get("basket_stop_mode"),
@@ -311,10 +316,10 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
     <table>
       <thead><tr>
         <th>Instance</th><th>Account</th><th>Symbol</th><th>Strategy</th>
-        <th>State</th><th>Open</th><th>Side</th><th>Net P&amp;L</th><th>Basket P&amp;L</th>
+        <th>State</th><th>Open</th><th>Side</th><th>Net P&amp;L</th><th title="realized since the PKT reset vs the daily target">Daily P&amp;L</th><th>Basket P&amp;L</th>
         <th>Stop $</th><th>Equity</th><th>Last action</th>
       </tr></thead>
-      <tbody id="rows"><tr><td colspan=12 class=m>loading…</td></tr></tbody>
+      <tbody id="rows"><tr><td colspan=13 class=m>loading…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -382,7 +387,9 @@ async function refresh(){
   document.getElementById('toteq').textContent = (d.total_equity||0).toFixed(2);
   document.getElementById('totrun').textContent = d.running + ' / ' + d.count;
   const rows = d.instances.map(r=>{
-    if(!r.online) return '<tr><td>'+esc(r.name)+'</td><td colspan=11 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
+    const iurl = location.protocol+'//'+location.hostname+':'+r.port+'/';
+    const iname = '<a href="'+iurl+'" target="_blank" rel="noopener" title="Open '+esc(r.name)+' dashboard (:'+r.port+')" style="color:inherit;text-decoration:none">';
+    if(!r.online) return '<tr><td>'+iname+'<b>'+esc(r.name)+'</b> <span class=m>↗</span></a></td><td colspan=12 class=r>offline — '+esc(r.error||'no response')+'</td></tr>';
     let state = r.running ? (r.paused ? '<span class="pill a" style="border-color:var(--amber)">PAUSED</span>'
                                       : '<span class="pill g" style="border-color:var(--green)">RUNNING</span>')
                           : '<span class="pill m" style="border-color:var(--muted)">STOPPED</span>';
@@ -390,7 +397,7 @@ async function refresh(){
     const side = r.basket_direction ? (r.basket_direction==='BUY'?'<span class=g>BUY</span>':'<span class=r>SELL</span>') : '—';
     const ov = r.trend_override ? ' <span class=a>('+esc(r.trend_override)+')</span>' : '';
     return '<tr>'
-      + '<td><b>'+esc(r.name)+'</b> <span class=m>:'+r.port+'</span></td>'
+      + '<td>'+iname+'<b>'+esc(r.name)+'</b> <span class=m>:'+r.port+'</span> <span class=m style="font-size:10px">↗</span></a></td>'
       + '<td>'+(r.account?('#'+r.account):'—')+dem+'</td>'
       + '<td>'+esc(r.symbol||'—')+'</td>'
       + '<td class=m>'+esc(r.strategy||'—')+'</td>'
@@ -398,13 +405,21 @@ async function refresh(){
       + '<td>'+(r.basket_count??'—')+'</td>'
       + '<td>'+side+'</td>'
       + '<td><b>'+money(r.net_pnl)+'</b></td>'
+      + '<td>'+(function(){
+          var tgt=Number(r.daily_target||0), lim=Number(r.daily_loss_limit||0);
+          if(tgt<=0 && lim>=0) return '<span class=m>off</span>';
+          if(r.daily_realized==null) return '<span class=m>—</span>';
+          var rv=Number(r.daily_realized);
+          var t=money(rv)+(tgt>0?(' <span class=m>/ $'+tgt.toFixed(0)+'</span>'):'');
+          return r.daily_done ? '<b class=g>'+t+' ✓ DONE</b>' : '<b '+(rv<0?'class=r':'')+'>'+t+'</b>';
+        })()+'</td>'
       + '<td>'+money(r.basket_pnl)+'</td>'
       + '<td>'+stopCell(r)+'</td>'
       + '<td>'+(r.equity!=null?Number(r.equity).toFixed(2):'—')+'</td>'
       + '<td class=m>'+esc(r.last_action||'')+'</td>'
       + '</tr>';
   });
-  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=12 class=m>no instances in instances.json</td></tr>';
+  document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan=13 class=m>no instances in instances.json</td></tr>';
   // Fleet basket-stop summary: one line if all instances agree, else per-instance.
   const onl = d.instances.filter(r=>r.online);
   const bsf = document.getElementById('bsfleet');

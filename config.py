@@ -112,7 +112,7 @@ BASKET_STOP = -10.0
 # same on the downside. The day resets at DAILY_RESET_HOUR_PKT (Pakistan time, UTC+5),
 # where the realized counter zeroes and trading resumes. Other instances are
 # unaffected (separate processes). Set a limit to 0 to turn THAT limit OFF.
-DAILY_PROFIT_TARGET = 25.0   # stop new baskets after +$ realized today; 0 = OFF
+DAILY_PROFIT_TARGET = 50.0   # stop new baskets after +$ realized today; 0 = OFF
 DAILY_LOSS_LIMIT    = 0.0    # stop new baskets after -$ realized today (negative); 0 = OFF
 DAILY_RESET_HOUR_PKT = 8     # the daily cycle boundary (PKT): the realized counter
                              # zeroes here AND a target-stopped instance RESUMES here.
