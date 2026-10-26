@@ -105,6 +105,13 @@ PROFIT_TARGET = 1.0
 # When combined P&L <= this, the bot closes everything to cap the loss.
 BASKET_STOP = -10.0
 
+# Basket-stop mode an instance STARTS in (the dashboard can still change it live).
+#   "off"     -> NO bot-side stop (the strategy's catastrophe cap is disabled). A
+#                runaway basket is then only ever closed by the broker's margin
+#                stop-out or by you — at a loss you do not control. Blow-up risk.
+#   "default" -> use the active strategy's built-in basket_stop.
+BASKET_STOP_DEFAULT_MODE = "off"
+
 # --- DAILY P&L LIMITS (per instance; each instance tracks its own) ---
 # Once the day's REALIZED P&L (sum of CLOSED baskets since the last reset) reaches
 # DAILY_PROFIT_TARGET, this instance stops opening NEW baskets for the rest of the
@@ -150,6 +157,20 @@ REENTRY_PULLBACK = 8.0
 TRAIL_START = 2.5
 TRAIL_GIVEBACK = 0.5
 
+# Trailing profit-lock for the BASKET-SCALP strategies (grid_basket_scalp_layered
+# and *_pd), in account dollars — these are the UI-editable "Trailing" controls.
+#   BASKET_TRAIL_ENABLED  off -> plain fixed +profit_target take (no trailing)
+#   BASKET_TRAIL_ARM      profit that ARMS the trail; once armed it rides and closes
+#                         when profit gives back BASKET_TRAIL_GIVEBACK from its peak
+#   BASKET_TRAIL_FLOOR    pre-arm lock: if profit reaches the floor but not the arm,
+#                         then fades back to it, close at the floor
+# INVARIANT: BASKET_TRAIL_ARM - BASKET_TRAIL_GIVEBACK >= BASKET_TRAIL_FLOOR
+# (so an armed basket can never close BELOW the floor).
+BASKET_TRAIL_ENABLED = True
+BASKET_TRAIL_ARM = 3.4
+BASKET_TRAIL_GIVEBACK = 1.0
+BASKET_TRAIL_FLOOR = 2.4
+
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
@@ -162,6 +183,16 @@ TREND_SLOPE_LOOKBACK = 3
 
 LOOP_SECONDS = 1           # how often the main loop runs (seconds) — 1s reduces stop overshoot on fast moves
 NEW_BASKET_DELAY_SEC = 2   # wait this many seconds after a basket closes before opening a NEW basket (0 = off; manual orders ignore it)
+
+# MARKET-CLOSED guard (weekends / holidays / feed outages). When the market is
+# closed the terminal keeps returning the LAST tick (not None) — it just stops
+# changing — so the bot would otherwise fire a rejected order every loop
+# (retcode 10018). If the live quote does not change for MARKET_STALE_SECONDS,
+# treat the market as CLOSED and attempt NO orders (none could fill). Also, after
+# a broker "market closed" rejection, pause new orders for MARKET_CLOSED_BACKOFF_SECONDS.
+# Both resume automatically the moment quotes start flowing again. Set either to 0 to disable.
+MARKET_STALE_SECONDS = 120          # quote frozen this long -> market closed (0 = off)
+MARKET_CLOSED_BACKOFF_SECONDS = 60  # pause after a 10018 rejection (0 = off)
 MAGIC = 9232601           # ID stamped on our trades so we never touch others
 DEVIATION = 30             # max price slippage allowed, in points
 COMMENT = "xau-basket-scalper"
@@ -230,23 +261,23 @@ _SETTINGS_FILE = _os.path.join(DATA_DIR, "settings.json")
 # key -> (caster, validator, needs_engine_restart)
 # needs_engine_restart: STRATEGY/SYMBOL only take effect on the next engine
 # (re)start; the rest are read live each loop and apply immediately.
+# Pared down to the controls that matter day to day (dashboard Config tab +
+# overview fleet controls). The basket STOP is set via the dedicated basket-stop
+# control (modes: fixed-$ / price-level / off), not here. Other tunables
+# (GRID_STEP, MAX_TRADES, PROFIT_TARGET, the MA/EMA periods, REENTRY_PULLBACK,
+# TRAIL_START/TRAIL_GIVEBACK, NEW_BASKET_DELAY_SEC, LOT_STEP) stay as code defaults
+# above and are no longer exposed in the UI.
 _EDITABLE = {
-    "STRATEGY":             (str,   lambda v: bool(v.strip()),      True),
-    "SYMBOL":               (str,   lambda v: bool(v.strip()),      True),
-    "TIMEFRAME":            (str,   lambda v: v in ("M1", "M5", "M15"), True),
-    "LOT":                  (float, lambda v: 0 < v <= 100,         False),
-    "LOT_STEP":             (float, lambda v: 0 <= v <= 1,          False),
-    "GRID_STEP":            (float, lambda v: v >= 0,               False),
-    "PROFIT_TARGET":        (float, lambda v: v > 0,                False),
-    "BASKET_STOP":          (float, lambda v: v < 0,                False),  # must be a loss
-    "MAX_TRADES":           (int,   lambda v: 1 <= v <= 100,        False),
-    "TREND_MA_PERIOD":      (int,   lambda v: 2 <= v <= 1000,       False),
-    "TREND_EMA_PERIOD":     (int,   lambda v: 2 <= v <= 2000,       False),
-    "REENTRY_PULLBACK":     (float, lambda v: 0 <= v <= 200,        False),
-    "TRAIL_START":          (float, lambda v: 0 <= v <= 100,        False),
-    "TRAIL_GIVEBACK":       (float, lambda v: 0 < v <= 100,         False),
-    "NEW_BASKET_DELAY_SEC": (float, lambda v: v >= 0,               False),
-    "DRY_RUN":              (bool,  lambda v: True,                 False),
+    "STRATEGY":               (str,   lambda v: bool(v.strip()),          True),
+    "SYMBOL":                 (str,   lambda v: bool(v.strip()),          True),
+    "TIMEFRAME":              (str,   lambda v: v in ("M1", "M5", "M15"), True),
+    "LOT":                    (float, lambda v: 0 < v <= 100,             False),
+    # Trailing profit (basket scalps). ENABLED gates the rest in the UI.
+    "BASKET_TRAIL_ENABLED":   (bool,  lambda v: True,                     False),
+    "BASKET_TRAIL_ARM":       (float, lambda v: 0 < v <= 100,             False),
+    "BASKET_TRAIL_GIVEBACK":  (float, lambda v: 0 < v <= 100,             False),
+    "BASKET_TRAIL_FLOOR":     (float, lambda v: 0 <= v <= 100,            False),
+    "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: the DAILY_* settings (DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT /
 # DAILY_RESET_HOUR_PKT) are deliberately NOT in _EDITABLE. They are FLEET-WIDE and

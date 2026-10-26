@@ -24,6 +24,11 @@ import store
 import strategies
 from strategies import Context, Decision
 
+# Pakistan Standard Time (UTC+5). Trade timestamps are recorded in PKT so the
+# dashboard's "Closed" column reads in PKT no matter what timezone the VPS is set to
+# (consistent with the PKT daily reset).
+_PKT = datetime.timezone(datetime.timedelta(hours=5))
+
 
 class TradingEngine:
     def __init__(self, log_fn=None):
@@ -57,6 +62,18 @@ class TradingEngine:
         self._prev_mid = None          # mid price from the previous loop (direction)
         self._basket_closed_at = None  # time.time() the last basket finished (new-basket delay)
 
+        # -- market-closed guard (weekend / holiday / feed outage) ------------
+        # When the market is closed the terminal keeps returning the LAST tick
+        # UNCHANGED (so 'tick is None' never fires) — the quote just stops moving.
+        # We detect that by the quote not changing for MARKET_STALE_SECONDS, timed
+        # on the LOCAL monotonic clock (timezone-proof), and also back off after a
+        # broker "market closed" (retcode 10018) rejection. While closed we attempt
+        # NO orders (none could fill) and log once; everything resumes when quotes flow.
+        self._last_tick_sig = None                  # (tick.time, bid, ask) of last quote
+        self._last_tick_change = time.monotonic()   # local time the quote last changed
+        self._mkt_closed = False                    # detected-closed latch (log-once)
+        self._order_backoff_until = 0.0             # monotonic time to skip orders until
+
         # -- daily P&L limits (per instance; see config.DAILY_*) --------------
         self._daily_realized = 0.0     # REALIZED P&L since the last PKT reset
         self._daily_done = False       # True once the day's target/loss limit is hit
@@ -79,7 +96,11 @@ class TradingEngine:
         #                LOSING side of the basket (an engine-level stop; the $ stop
         #                is disabled while this mode is active)
         #   "off"     -> NO stop at all (no catastrophe cap)
-        self._stop_mode = "default"
+        # Startup basket-stop mode (config-driven; the dashboard can change it live).
+        # "off" by owner's choice = no bot-side stop until set otherwise.
+        self._stop_mode = ("off" if str(getattr(config, "BASKET_STOP_DEFAULT_MODE",
+                                                 "default")).lower() == "off"
+                           else "default")
         self._stop_dollar = None        # custom $ stop for "dollar" mode
         self._stop_price = None         # price level for "price" mode
         self._basket_stop_default = getattr(self.strategy, "basket_stop", None)
@@ -566,6 +587,37 @@ class TradingEngine:
                 time.sleep(0.2)
         return False
 
+    def _track_market(self, tick):
+        """Detect a CLOSED market by watching the live quote for changes. On a
+        closed market (weekend/holiday) the terminal keeps returning the LAST tick
+        unchanged, so 'tick is None' never fires — the quote simply stops moving.
+        Timed on the local monotonic clock (timezone-proof). Logs once on close and
+        once on reopen."""
+        sig = (getattr(tick, "time", None), tick.bid, tick.ask)
+        now = time.monotonic()
+        if sig != self._last_tick_sig:
+            self._last_tick_sig = sig
+            self._last_tick_change = now
+            if self._mkt_closed:
+                self.log("Market reopened (quotes flowing) — resuming.")
+                self.status["last_action"] = "market reopened"
+                self._mkt_closed = False
+        else:
+            stale = float(getattr(config, "MARKET_STALE_SECONDS", 120) or 0)
+            if stale and not self._mkt_closed and (now - self._last_tick_change) > stale:
+                self.log("Market appears CLOSED (quotes frozen) — standing down; "
+                         "no orders until quotes resume.")
+                self._mkt_closed = True
+
+    def _market_open(self):
+        """False when the market is detected closed (frozen quotes) OR we are inside
+        a post-rejection backoff window. New orders are skipped while this is False."""
+        if self._mkt_closed:
+            return False
+        if time.monotonic() < self._order_backoff_until:
+            return False
+        return True
+
     def _iterate(self, symbol):
         """One decision cycle. The active STRATEGY decides; the engine executes."""
         tick = mt5c.get_tick(symbol)
@@ -573,6 +625,7 @@ class TradingEngine:
             self.log("No tick (market closed?). Waiting...")
             self.status["last_action"] = "no tick"
             return
+        self._track_market(tick)   # weekend/closed detection (quote-freeze + backoff)
 
         # PRICE KILL SWITCH (highest priority): the market reached the armed level
         # -> stop the WHOLE engine. The run() loop then closes & records everything.
@@ -699,6 +752,14 @@ class TradingEngine:
         if (not self._history_ready
                 and decision.kind in (Decision.OPEN, Decision.ADD)):
             self.status["last_action"] = "waiting for deal reconciliation"
+            return
+        # MARKET CLOSED: quotes are frozen (weekend/holiday/feed outage) — no order
+        # can fill, so don't attempt one. This stops the per-second retcode=10018
+        # spam; holding/management continues and orders resume when quotes flow again.
+        if (decision.kind in (Decision.OPEN, Decision.ADD, Decision.CLOSE,
+                              Decision.CLOSE_ONE)
+                and not self._market_open()):
+            self.status["last_action"] = "market closed — holding"
             return
         # PAUSE: don't open NEW orders (new basket or grid leg). Exits (CLOSE /
         # CLOSE_ONE) and HOLD still run, so an open basket rides to target/stop.
@@ -869,6 +930,12 @@ class TradingEngine:
 
         rc = getattr(r, "retcode", "n/a")
 
+        # Market-closed rejection -> back off so we don't retry every loop (belt &
+        # suspenders alongside the quote-freeze detection in _track_market).
+        if rc == getattr(mt5, "TRADE_RETCODE_MARKET_CLOSED", 10018):
+            self._order_backoff_until = time.monotonic() + float(
+                getattr(config, "MARKET_CLOSED_BACKOFF_SECONDS", 60) or 0)
+
         self.log(
             f"{why}: {direction} {vol} -> retcode={rc}"
         )
@@ -961,8 +1028,11 @@ class TradingEngine:
             self.status["last_action"] = "basket closure/reconciliation pending"
             return
 
-        opened = self._round_start or datetime.datetime.now()
-        closed = datetime.datetime.now()
+        # Record timestamps in PKT (UTC+5) regardless of the server's timezone, so
+        # the dashboard shows PKT. astimezone() treats the naive now()/_round_start as
+        # local time and converts; both are converted so the duration stays correct.
+        opened = (self._round_start or datetime.datetime.now()).astimezone(_PKT)
+        closed = datetime.datetime.now().astimezone(_PKT)
         total = self._round_realized
         record = {
             "symbol": self.status.get("symbol"),

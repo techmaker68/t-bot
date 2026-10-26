@@ -301,28 +301,16 @@ PAGE = """
         <small class="cfgdesc">Candle size used for the trend filter. The trend MA is this many candles long (e.g. M5 × 12 = 1h).</small></label>
       <label>Lot size <input id="cfg_LOT" type="number" step="0.01" min="0.01">
         <small class="cfgdesc">Size of each individual order, in lots. 0.01 = the smallest (micro) size ≈ $1 per $1 gold move.</small></label>
-      <label>Lot step (+/level) <input id="cfg_LOT_STEP" type="number" step="0.01" min="0">
-        <small class="cfgdesc">GRID strategies: how much bigger each deeper grid trade is. 0 = flat (all same). 0.01 = 0.01, 0.02, 0.03… ⚠ Above 0 is averaging down — bigger wins but much bigger losing baskets. Single-position strategies (Trend Ride) ignore it.</small></label>
-      <label>Grid step ($) <input id="cfg_GRID_STEP" type="number" step="0.1" min="0">
-        <small class="cfgdesc">Grid strategies only: how far price must move against the basket ($) before adding another trade.</small></label>
-      <label>Profit target ($) <input id="cfg_PROFIT_TARGET" type="number" step="0.1" min="0">
-        <small class="cfgdesc">Grid strategies only: combined profit of the whole basket ($) at which it closes for a win.</small></label>
-      <label>Basket stop ($) <input id="cfg_BASKET_STOP" type="number" step="0.5" max="0">
-        <small class="cfgdesc">Grid strategies only: combined loss ($, must be NEGATIVE) at which the basket is cut. e.g. -10.</small></label>
-      <label>Max trades <input id="cfg_MAX_TRADES" type="number" step="1" min="1">
-        <small class="cfgdesc">Maximum trades open at once in a basket (the grid depth cap).</small></label>
-      <label>Trend MA period <input id="cfg_TREND_MA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
-        <small class="cfgdesc">Moving-average length (in candles) used to judge trend direction. Bigger = slower & smoother, fewer flips.</small></label>
-      <label>Trend EMA period <input id="cfg_TREND_EMA_PERIOD" type="number" step="1" min="2" oninput="updateCfgHints()">
-        <small class="cfgdesc">EMA200 Trend strategy only: EMA length in candles. Trend is BULLISH while the last closed candle is above this EMA, BEARISH when a candle closes below it. 200 on M1 = the classic 200-EMA.</small></label>
-      <label>Re-entry pullback ($) <input id="cfg_REENTRY_PULLBACK" type="number" step="0.5" min="0">
-        <small class="cfgdesc">EMA200 Trend strategy only: after a same-direction exit, wait for price to pull back this many $ before re-opening the same side (buy the dip / sell the rip). A trend flip opens the opposite side immediately. 0 = re-enter immediately. Tuned ≈ $8 on gold.</small></label>
-      <label>Trail arm ($) <input id="cfg_TRAIL_START" type="number" step="0.5" min="0">
-        <small class="cfgdesc">EMA200 Trend strategy only: profit ($) that ARMS the trailing lock. After arming, the trade closes if profit gives back the amount below. 0 = no trailing (ride to the trend flip / stop). Tuned ≈ $2.5.</small></label>
-      <label>Trail give-back ($) <input id="cfg_TRAIL_GIVEBACK" type="number" step="0.1" min="0.1">
-        <small class="cfgdesc">EMA200 Trend strategy only: how much profit may fall from its peak (after arming) before the trailing lock closes the trade. Tuned ≈ $0.5.</small></label>
-      <label>New-basket delay (s) <input id="cfg_NEW_BASKET_DELAY_SEC" type="number" step="1" min="0">
-        <small class="cfgdesc">Seconds to wait after a basket closes before opening a new one. Manual Buy/Sell ignore this.</small></label>
+      <label>Trailing profit <select id="cfg_BASKET_TRAIL_ENABLED" onchange="toggleTrail()"><option value="true">ON</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">Basket scalps: ON = a basket arms past its target and locks in profit on a give-back from the peak; OFF = it closes at the flat profit target.</small></label>
+      <div id="trailfields" style="display:contents">
+        <label>Trail arm ($) <input id="cfg_BASKET_TRAIL_ARM" type="number" step="0.1" min="0.1">
+          <small class="cfgdesc">Profit ($) that ARMS the trail. Once armed, the basket rides and closes when profit gives back the amount below from its peak.</small></label>
+        <label>Trail give-back ($) <input id="cfg_BASKET_TRAIL_GIVEBACK" type="number" step="0.1" min="0.1">
+          <small class="cfgdesc">How much profit may fall from its peak (after arming) before the trail closes the basket.</small></label>
+        <label>Trail floor ($) <input id="cfg_BASKET_TRAIL_FLOOR" type="number" step="0.1" min="0">
+          <small class="cfgdesc">Pre-arm lock: if profit reaches this but not the arm, then fades back to it, close here. Keep (arm − give-back) ≥ floor so an armed basket never closes below it.</small></label>
+      </div>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -332,7 +320,7 @@ PAGE = """
       <span id="cfgmsg" class="m"></span>
     </div>
     <div class="m" style="font-size:11px;margin-top:10px;line-height:1.5">
-      Lot / grid / target / stop / delay / order-mode apply on the next loop. Strategy, symbol and timeframe need a restart to take effect.
+      Lot / trailing / order-mode apply on the next loop. Strategy, symbol and timeframe need a restart to take effect. The basket stop is set in the stop control above.
       Note: some strategies (Trend Ride, hedges, pip-scalp) use their OWN built-in targets/stops and ignore the grid/target/stop values here.
     </div>
   </div>
@@ -451,7 +439,7 @@ PAGE = """
     <h2>Trades (each closed basket)</h2>
     <div class="tbl-scroll">
       <table><thead><tr>
-        <th>#</th><th>Closed</th><th>Side</th><th>Orders</th>
+        <th>#</th><th>Closed (PKT)</th><th>Side</th><th>Orders</th>
         <th>Duration</th><th>Reason</th><th title="worst the basket floated against you (max adverse excursion)">Worst</th><th>P&L</th>
       </tr></thead><tbody id="trows">
         <tr><td colspan="8" class="empty">No baskets closed yet.</td></tr>
@@ -597,8 +585,13 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
   if(!r.ok){ alert(r.msg||'failed'); return; }
   refresh();
 }
-const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','LOT_STEP','GRID_STEP','PROFIT_TARGET',
-  'BASKET_STOP','MAX_TRADES','TREND_MA_PERIOD','TREND_EMA_PERIOD','REENTRY_PULLBACK','TRAIL_START','TRAIL_GIVEBACK','NEW_BASKET_DELAY_SEC','DRY_RUN'];
+const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
+  'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED'];
+function toggleTrail(){
+  const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
+  document.getElementById('trailfields').style.display = on ? 'contents' : 'none';
+}
 function toggleConfig(){
   const p=document.getElementById('cfgpanel');
   p.classList.toggle('open');
@@ -621,16 +614,17 @@ async function loadConfig(){
   const s=d.settings||{};
   for(const k of CFG_KEYS){
     const el=document.getElementById('cfg_'+k); if(!el||!s[k]) continue;
-    el.value = (k==='DRY_RUN') ? (s[k].value?'true':'false') : s[k].value;
+    el.value = CFG_BOOL.includes(k) ? (s[k].value?'true':'false') : s[k].value;
   }
   showStratDesc();   // reflect the current strategy
   updateCfgHints();  // make the candle→time hints match the loaded timeframe
+  toggleTrail();     // show/hide the trail sub-fields to match the switch
 }
 async function saveConfig(){
   const body={};
   for(const k of CFG_KEYS){
     const el=document.getElementById('cfg_'+k); if(!el) continue;
-    body[k] = (k==='DRY_RUN') ? (el.value==='true') : el.value;
+    body[k] = CFG_BOOL.includes(k) ? (el.value==='true') : el.value;
   }
   const msg=document.getElementById('cfgmsg'); msg.style.color='var(--muted)'; msg.textContent='saving…';
   let j; try{ j=await (await fetch('/api/config',{method:'POST',
@@ -900,6 +894,12 @@ function fmtDur(s){
   if(s<60) return s+'s';
   const m=Math.floor(s/60), r=s%60; return m+'m '+r+'s';
 }
+function to12h(hms){            // "17:22:55" -> "5:22:55 PM" (PKT wall-clock string)
+  const p=(hms||'').split(':'); if(p.length<2) return hms||'';
+  let h=parseInt(p[0],10); if(isNaN(h)) return hms;
+  const ap=h>=12?'PM':'AM'; h=h%12; if(h===0) h=12;
+  return h+':'+p[1]+(p[2]!==undefined?':'+p[2]:'')+' '+ap;
+}
 function setRing(id, pct, color){
   const el=document.getElementById(id);
   el.style.setProperty('--pct', Math.max(0,Math.min(100,pct)));
@@ -1012,7 +1012,7 @@ async function refreshTrades(){
   else{
     tb.innerHTML=trades.map(t=>{
       const cls=t.pnl>=0?'win':'loss';
-      const time=(t.closed||'').split(' ')[1]||t.closed;
+      const time=to12h((t.closed||'').split(' ')[1]||'')||t.closed;
       const pnl=(t.pnl>=0?'+$':'-$')+Math.abs(t.pnl).toFixed(2);
       const hb = t.hedged ? '<span class="hedgebadge">HEDGE</span>' : '';
       const worst = (t.worst_pnl!=null && t.worst_pnl!==undefined)
@@ -1535,11 +1535,18 @@ def api_config_set():
     STRATEGY / SYMBOL / TIMEFRAME only take effect after an engine restart.
     """
     data = request.get_json(silent=True) or request.form.to_dict() or {}
+    # Snapshot the restart-only keys BEFORE applying, so we restart ONLY when one
+    # actually CHANGES. The Config form always SENDS strategy/symbol/timeframe, so
+    # keying off presence restarted the engine (closing the open basket) on every
+    # save — e.g. saving just LOT. Compare values instead.
+    _before = {k: getattr(config, k, None)
+               for k in config._EDITABLE if config._EDITABLE[k][2]}
     try:
         clean = config.apply_settings(data, persist=True)
     except ValueError as e:
         return jsonify({"ok": False, "msg": str(e)})
-    restart_keys = [k for k in clean if config._EDITABLE[k][2]]
+    restart_keys = [k for k in clean
+                    if config._EDITABLE[k][2] and clean[k] != _before.get(k)]
     _log_sink(f"[UI] Config saved: {clean}")
     # A restart is only *needed* if a restart-only key changed while running.
     restart_needed = bool(restart_keys) and _is_running()

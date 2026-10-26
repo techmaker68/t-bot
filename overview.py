@@ -62,9 +62,14 @@ def _auth_header():
     return {"Authorization": "Basic " + token}
 
 
-def _call(port, path, method="GET", timeout=4):
+def _call(port, path, method="GET", timeout=4, data=None):
     url = f"http://127.0.0.1:{port}{path}"
-    req = urllib.request.Request(url, method=method, headers=_auth_header())
+    headers = dict(_auth_header())
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, method=method, headers=headers, data=body)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read().decode()
@@ -174,6 +179,7 @@ _ACTIONS = {
 
 @app.route("/api/fleet/<action>", methods=["POST"])
 def fleet_action(action):
+    data = None            # JSON body forwarded to each instance (config action only)
     if action == "range":
         lo = request.values.get("low", "")
         hi = request.values.get("high", "")
@@ -193,6 +199,15 @@ def fleet_action(action):
             return jsonify({"ok": False, "msg": "need a strategy"})
         path = f"/api/strategy?value={urllib.parse.quote(val)}"
         method = "POST"
+    elif action == "config":
+        # Push a set of Config-tab settings to EVERY instance (forwarded as JSON to
+        # each one's /api/config). Blank fields are dropped so they are left unchanged.
+        payload = request.get_json(silent=True) or {}
+        data = {k: v for k, v in payload.items() if v not in (None, "")}
+        if not data:
+            return jsonify({"ok": False, "msg": "no settings to apply"})
+        path = "/api/config"
+        method = "POST"
     else:
         spec = _ACTIONS.get(action)
         if spec is None:
@@ -200,10 +215,11 @@ def fleet_action(action):
         path, method = spec
 
     insts = _instances()
-    to = 40 if action == "strategy" else 8   # a strategy change restarts the engine
+    # strategy/symbol/timeframe changes restart the engine -> allow more time
+    to = 40 if action in ("strategy", "config") else 8
 
     def one(it):
-        r = _call(it["port"], path, method=method, timeout=to)
+        r = _call(it["port"], path, method=method, timeout=to, data=data)
         return it["name"], ("ok" if "_error" not in r and r.get("ok", True)
                             else (r.get("_error") or r.get("msg") or "failed"))
 
@@ -286,6 +302,20 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       <button onclick="applyStrategyAll()">Apply to ALL (restarts)</button>
       <span id="stratcur" class="m" style="margin-left:6px"></span>
     </div>
+    <div class="btnrow" style="margin-top:12px; align-items:center; flex-wrap:wrap">
+      <span class="m">Config (all):</span>
+      <label class="m">Symbol <input id="f_SYMBOL" type="text" placeholder="keep" style="width:100px"></label>
+      <label class="m">TF <select id="f_TIMEFRAME"><option value="">keep</option><option>M1</option><option>M5</option><option>M15</option></select></label>
+      <label class="m">Lot <input id="f_LOT" type="number" step="0.01" min="0.01" placeholder="keep" style="width:72px"></label>
+      <label class="m">Trailing <select id="f_BASKET_TRAIL_ENABLED" onchange="fleetToggleTrail()"><option value="">keep</option><option value="true">ON</option><option value="false">OFF</option></select></label>
+      <span id="f_trail" style="display:none">
+        <label class="m">Arm <input id="f_BASKET_TRAIL_ARM" type="number" step="0.1" placeholder="keep" style="width:64px"></label>
+        <label class="m">Give-back <input id="f_BASKET_TRAIL_GIVEBACK" type="number" step="0.1" placeholder="keep" style="width:64px"></label>
+        <label class="m">Floor <input id="f_BASKET_TRAIL_FLOOR" type="number" step="0.1" placeholder="keep" style="width:64px"></label>
+      </span>
+      <button onclick="applyConfigAll()">Apply to ALL</button>
+    </div>
+    <div class="sub" style="margin-top:4px">Blank = leave unchanged. Symbol/Timeframe restart each engine. Override per-instance from its own dashboard. (Basket stop is below.)</div>
     <div class="sub" style="margin-top:12px">Manual — all instances</div>
     <div class="btnrow">
       <button onclick="fleet('trend_auto')">TREND: AUTO</button>
@@ -497,6 +527,34 @@ async function applyStrategyAll(){
   document.getElementById('actnote').textContent = 'strategy → applying "'+name+'" (restarting engines, may take a few seconds)…';
   const r = await (await fetch('/api/fleet/strategy?value='+encodeURIComponent(key),{method:'POST'})).json();
   note('strategy', r.results); refresh();
+}
+function fleetToggleTrail(){
+  const on=document.getElementById('f_BASKET_TRAIL_ENABLED').value==='true';
+  document.getElementById('f_trail').style.display = on ? '' : 'none';
+}
+async function applyConfigAll(){
+  const g=id=>(document.getElementById(id).value||'').trim();
+  const body={};
+  if(g('f_SYMBOL')) body.SYMBOL=g('f_SYMBOL');
+  if(g('f_TIMEFRAME')) body.TIMEFRAME=g('f_TIMEFRAME');
+  if(g('f_LOT')) body.LOT=g('f_LOT');
+  const te=g('f_BASKET_TRAIL_ENABLED');
+  if(te!==''){
+    body.BASKET_TRAIL_ENABLED=(te==='true');
+    if(te==='true'){
+      if(g('f_BASKET_TRAIL_ARM')) body.BASKET_TRAIL_ARM=g('f_BASKET_TRAIL_ARM');
+      if(g('f_BASKET_TRAIL_GIVEBACK')) body.BASKET_TRAIL_GIVEBACK=g('f_BASKET_TRAIL_GIVEBACK');
+      if(g('f_BASKET_TRAIL_FLOOR')) body.BASKET_TRAIL_FLOOR=g('f_BASKET_TRAIL_FLOOR');
+    }
+  }
+  if(Object.keys(body).length===0){ alert('Fill at least one field (blank = unchanged).'); return; }
+  const restarts = ('SYMBOL' in body)||('TIMEFRAME' in body);
+  if(!confirm('Apply these settings to ALL instances?'+(restarts?'\\n\\nSymbol/Timeframe RESTART each engine and close open baskets.':''))) return;
+  document.getElementById('actnote').textContent='config → applying…';
+  let r; try{ r=await (await fetch('/api/fleet/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(); }
+  catch(e){ document.getElementById('actnote').textContent='config → failed'; return; }
+  if(!r.ok){ document.getElementById('actnote').textContent='config → '+(r.msg||'failed'); return; }
+  note('config', r.results); refresh();
 }
 function note(action, results){
   const parts = Object.entries(results||{}).map(([k,v])=>k+': '+v);

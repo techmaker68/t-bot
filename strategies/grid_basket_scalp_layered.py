@@ -196,13 +196,20 @@ class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
           * PRE-ARM FLOOR: if peak reached trail_floor but not the arm, close when
             profit fades back to the floor (lock the floor instead of giving it back).
           * Peak below the floor -> no lock yet, keep holding (ride up).
-        trail_arm defaults to `target` if unset; trail_floor = 0 disables the floor."""
-        give = getattr(self, "trail_giveback", 0.0) or 0.0
+        The arm/giveback/floor are read from config (BASKET_TRAIL_*), so the
+        dashboard/overview can tune them live (per instance or fleet-wide); the class
+        attrs are the fallback defaults. BASKET_TRAIL_ENABLED off -> fixed target."""
+        cfg = self.config
+        if not bool(getattr(cfg, "BASKET_TRAIL_ENABLED", True)):
+            return pnl >= target                      # trailing OFF -> flat target take
+        give = float(getattr(cfg, "BASKET_TRAIL_GIVEBACK",
+                             getattr(self, "trail_giveback", 0.0)) or 0.0)
         if give <= 0:
             return pnl >= target
-        arm   = getattr(self, "trail_arm", None)
-        arm   = float(arm) if arm else float(target)
-        floor = float(getattr(self, "trail_floor", 0.0) or 0.0)
+        arm   = float(getattr(cfg, "BASKET_TRAIL_ARM", None)
+                      or getattr(self, "trail_arm", None) or target)
+        floor = float(getattr(cfg, "BASKET_TRAIL_FLOOR",
+                              getattr(self, "trail_floor", 0.0)) or 0.0)
         if pnl > getattr(self, peak_attr):
             setattr(self, peak_attr, pnl)
         peak = getattr(self, peak_attr)
