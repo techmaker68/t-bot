@@ -277,12 +277,15 @@ _EDITABLE = {
     "BASKET_TRAIL_ARM":       (float, lambda v: 0 < v <= 100,             False),
     "BASKET_TRAIL_GIVEBACK":  (float, lambda v: 0 < v <= 100,             False),
     "BASKET_TRAIL_FLOOR":     (float, lambda v: 0 <= v <= 100,            False),
+    # Daily P&L gate (per instance, applied live). 0 = OFF for either.
+    "DAILY_PROFIT_TARGET":    (float, lambda v: v >= 0,                   False),
+    "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
-# NOTE: the DAILY_* settings (DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT /
-# DAILY_RESET_HOUR_PKT) are deliberately NOT in _EDITABLE. They are FLEET-WIDE and
-# live ONLY here in config.py, so one edit here governs EVERY instance (no per-instance
-# settings.json copy to keep in sync). Change them here and restart the instances.
+# NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via
+# the dashboard, fleet-wide via the overview). DAILY_RESET_HOUR_PKT is deliberately
+# NOT editable — it is the day boundary (changing it live would shift the trading-day
+# key mid-day), so it stays fleet-wide here in config.py; change it here + restart.
 
 
 def editable_settings():

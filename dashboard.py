@@ -311,6 +311,10 @@ PAGE = """
         <label>Trail floor ($) <input id="cfg_BASKET_TRAIL_FLOOR" type="number" step="0.1" min="0">
           <small class="cfgdesc">Pre-arm lock: if profit reaches this but not the arm, then fades back to it, close here. Keep (arm − give-back) ≥ floor so an armed basket never closes below it.</small></label>
       </div>
+      <label>Daily profit target ($) <input id="cfg_DAILY_PROFIT_TARGET" type="number" step="1" min="0">
+        <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day reaches this (an open basket still finishes). Resets at 8am PKT. 0 = off.</small></label>
+      <label>Daily loss limit ($) <input id="cfg_DAILY_LOSS_LIMIT" type="number" step="1" max="0">
+        <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day falls to this (NEGATIVE, e.g. -100). Resets at 8am PKT. 0 = off.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -586,7 +590,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
   refresh();
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
-  'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR','DRY_RUN'];
+  'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED'];
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';

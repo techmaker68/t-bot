@@ -313,6 +313,8 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
         <label class="m">Give-back <input id="f_BASKET_TRAIL_GIVEBACK" type="number" step="0.1" placeholder="keep" style="width:64px"></label>
         <label class="m">Floor <input id="f_BASKET_TRAIL_FLOOR" type="number" step="0.1" placeholder="keep" style="width:64px"></label>
       </span>
+      <label class="m">Daily target $ <input id="f_DAILY_PROFIT_TARGET" type="number" step="1" min="0" placeholder="keep" style="width:70px"></label>
+      <label class="m">Daily loss $ <input id="f_DAILY_LOSS_LIMIT" type="number" step="1" max="0" placeholder="keep" style="width:70px"></label>
       <button onclick="applyConfigAll()">Apply to ALL</button>
     </div>
     <div class="sub" style="margin-top:4px">Blank = leave unchanged. Symbol/Timeframe restart each engine. Override per-instance from its own dashboard. (Basket stop is below.)</div>
@@ -538,6 +540,8 @@ async function applyConfigAll(){
   if(g('f_SYMBOL')) body.SYMBOL=g('f_SYMBOL');
   if(g('f_TIMEFRAME')) body.TIMEFRAME=g('f_TIMEFRAME');
   if(g('f_LOT')) body.LOT=g('f_LOT');
+  if(g('f_DAILY_PROFIT_TARGET')!=='') body.DAILY_PROFIT_TARGET=g('f_DAILY_PROFIT_TARGET');
+  if(g('f_DAILY_LOSS_LIMIT')!=='') body.DAILY_LOSS_LIMIT=g('f_DAILY_LOSS_LIMIT');
   const te=g('f_BASKET_TRAIL_ENABLED');
   if(te!==''){
     body.BASKET_TRAIL_ENABLED=(te==='true');
