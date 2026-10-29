@@ -21,6 +21,7 @@ from .grid_basket_scalp_layered_pd import GridBasketScalpLayeredPD
 from .grid_basket_scalp_engulf_recovery import GridBasketScalpEngulfRecovery
 from .grid_basket_scalp_supertrend import GridBasketScalpSupertrend
 from .grid_basket_scalp_structure import GridBasketScalpStructure
+from .grid_basket_scalp_ma_cross import GridBasketScalpMaCross
 from .basket_scalp_ema_pullback import BasketScalpEmaPullback
 
 # All registered strategies, keyed by their `key`.
@@ -34,6 +35,7 @@ _STRATEGY_CLASSES = {
     GridBasketScalpEngulfRecovery.key: GridBasketScalpEngulfRecovery,
     GridBasketScalpSupertrend.key: GridBasketScalpSupertrend,
     GridBasketScalpStructure.key: GridBasketScalpStructure,
+    GridBasketScalpMaCross.key: GridBasketScalpMaCross,
     BasketScalpEmaPullback.key: BasketScalpEmaPullback,
 }
 
