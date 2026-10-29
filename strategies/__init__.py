@@ -23,6 +23,7 @@ from .grid_basket_scalp_supertrend import GridBasketScalpSupertrend
 from .grid_basket_scalp_structure import GridBasketScalpStructure
 from .grid_basket_scalp_ma_cross import GridBasketScalpMaCross
 from .basket_scalp_ema_pullback import BasketScalpEmaPullback
+from .basket_scalp_ema_pullback_slow import BasketScalpEmaPullbackSlow
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -37,6 +38,7 @@ _STRATEGY_CLASSES = {
     GridBasketScalpStructure.key: GridBasketScalpStructure,
     GridBasketScalpMaCross.key: GridBasketScalpMaCross,
     BasketScalpEmaPullback.key: BasketScalpEmaPullback,
+    BasketScalpEmaPullbackSlow.key: BasketScalpEmaPullbackSlow,
 }
 
 
