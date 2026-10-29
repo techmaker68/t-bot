@@ -199,6 +199,7 @@ PAGE = """
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
+    <div class="kv" id="regimerow" style="display:none"><span title="Regime Router: the detected market condition and the sub-strategy it handed this basket to">Regime → strategy</span><b id="rv_regime" class="m">—</b></div>
     <div class="kv"><span title="realized P&L since the PKT reset; at the target/limit the instance stops opening NEW baskets (an open one finishes) until the reset">Daily P&amp;L</span><b id="daily" class="m">—</b></div>
     <div id="recovbox" style="display:none;border-top:1px solid var(--line);margin-top:8px;padding-top:8px">
       <div style="color:var(--amber);font-weight:700;font-size:11px;letter-spacing:.05em;margin-bottom:5px">⚑ RECOVERY MODE — parked basket + live scalps</div>
@@ -835,6 +836,19 @@ async function refresh(){
   })();
   // Recovery breakdown (layered strategy): show parked vs live recovery scalps.
   const ui = st.strategy_ui || {};
+  // Regime Router: show the detected regime + which sub-strategy is active.
+  (function(){
+    const rr = document.getElementById('regimerow');
+    if(!rr) return;
+    if(ui.regime){
+      const names={grid_basket_scalp_structure:'Structure',grid_basket_scalp_ma_cross:'MA Cross',
+        grid_basket_scalp_supertrend:'Supertrend',grid_basket_scalp_engulf_recovery:'Engulf-Recovery',
+        grid_basket_scalp_layered:'Layered',grid_basket_scalp:'Plain Scalp'};
+      const sub = names[ui.active] || (ui.active||'—');
+      document.getElementById('rv_regime').textContent = ui.regime + '  →  ' + sub;
+      rr.style.display='';
+    } else { rr.style.display='none'; }
+  })();
   const rb = document.getElementById('recovbox');
   if(ui.recovery_active){
     rb.style.display='';
