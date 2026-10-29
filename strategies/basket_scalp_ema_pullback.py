@@ -280,13 +280,16 @@ class BasketScalpEmaPullback(EntryGuards, GridBasketScalp):
             self.log(self._entry_summary(ctx, ov, note="[manual override]"))
             return Decision.open(ov, self.lot_for(1))
 
-        # Otherwise require BOTH the 5m bias AND the 1m pullback/reclaim trigger.
+        # Otherwise require BOTH the bias-TF bias AND the entry-TF pullback/reclaim.
+        # (Timeframes come from self.bias_tf / self.entry_tf so the status text is
+        # correct for tuned variants too — e.g. the SLOW preset shows M15 / M5.)
         direction = self._bias(ctx)
         if direction is None:
             self._reset_trigger()
-            return Decision.hold("neutral 5m bias — no new entries")
+            return Decision.hold(f"neutral {self.bias_tf} bias — no new entries")
         if not self._entry_trigger(ctx, direction):
-            return Decision.hold(f"{direction} bias — awaiting 1m pullback/reclaim")
+            return Decision.hold(
+                f"{direction} bias — awaiting {self.entry_tf} pullback/reclaim")
         # Anti-chasing: skip if price is already stretched too far from the 5m EMA20.
         if self._too_extended(ctx, direction):
             self.log(f"SKIP {direction} @ {ctx.mid:.3f} overextended "
