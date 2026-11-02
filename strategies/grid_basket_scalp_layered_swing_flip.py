@@ -67,8 +67,15 @@ class GridBasketScalpLayeredSwingFlip(GridBasketScalpLayeredSwing):
         self._flip_dir = None      # opposite direction currently being confirmed
         self._flip_n = 0           # consecutive checks it has read opposite
 
-    def _flip_trend(self, ctx):
-        """'BUY'/'SELL'/None from the fast/slow MA cross on config.TIMEFRAME."""
+    def signal(self, ctx):
+        """Open-direction = the SAME fast/slow MA cross the flip exit uses (like the
+        MA-Cross strategy), so a basket is opened AND closed by ONE consistent trend.
+        This fixes the instant-close bug: when the open used price-vs-MA while the flip
+        used the fast/slow cross, the two could DISAGREE and the basket was flip-closed
+        the moment it opened (every basket a tiny 'trend flip' loss). Override wins."""
+        override = getattr(ctx, "trend_override", None)
+        if override in ("BUY", "SELL"):
+            return override
         fast = ctx.ma(int(self.flip_fast), 0)
         slow = ctx.ma(int(self.flip_slow), 0)
         if fast is None or slow is None:
@@ -84,7 +91,7 @@ class GridBasketScalpLayeredSwingFlip(GridBasketScalpLayeredSwing):
         flipped to the OPPOSITE side (confirmed for flip_confirm checks), close the
         WHOLE basket (ending any recovery) — then defer to the inherited logic."""
         if ctx.count and getattr(self, "close_on_flip", True):
-            trend = self._flip_trend(ctx)
+            trend = self.signal(ctx)              # SAME trend that opened the basket
             opposite = {"BUY": "SELL", "SELL": "BUY"}.get(ctx.direction)
             if trend is not None and opposite is not None and trend == opposite:
                 if self._flip_dir == trend:
