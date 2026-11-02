@@ -37,6 +37,24 @@ class EntryGuards:
     rsi_oversold = 28.0         # skip SELL when RSI below this
     rsi_overbought = 72.0       # skip BUY  when RSI above this
 
+    # --- SWING-ROOM GUARD (off by default; opt in with require_swing_room=True) ---
+    # The ATR-scaled upgrade of the support/room guard: don't open a FADE basket right
+    # at the adverse edge of the swing — a SELL hugging / through the nearest swing LOW
+    # (selling the bottom), a BUY hugging / through the nearest swing HIGH (buying the
+    # top). This is the #1 cause of stuck baskets (fade the WRONG extreme). Keeps fades
+    # to the FAVORABLE side only (sell near highs, buy near lows). The buffer is
+    # ATR-scaled (swing_room_atr * ATR) so it adapts to volatility — the fixed-$
+    # support_buffer above is too tight for gold's ~$20 swings. Scans a FINER timeframe
+    # than the M15 support guard so it tracks the swings you actually see on the chart.
+    # NOTE: this is a RANGE/fade guard. In a real TREND price makes continuous new
+    # extremes, so it would block with-trend entries — leave it OFF on trend-followers.
+    require_swing_room = False
+    swing_room_tf = "M5"        # timeframe for the swing scan (finer than support M15)
+    swing_room_lookback = 48    # bars to scan (48 x M5 = ~4h of swings)
+    swing_room_strength = 2     # fractal pivot: extreme vs this many bars EACH side
+    swing_room_atr = 0.8        # block within this many ATRs of the adverse swing edge
+    swing_room_atr_period = 14
+
     def _support_level(self, ctx, direction):
         """The recent swing level that matters for `direction` and is CLOSEST to price
         (above OR below): a swing LOW (support) for a SELL, a swing HIGH (resistance)
@@ -85,6 +103,57 @@ class EntryGuards:
                           f"(need ${self.support_buffer:.2f} clear)")
         return False, ""
 
+    def _nearest_swing(self, ctx, direction, tf, lookback, strength):
+        """Nearest fractal swing extreme for `direction` on `tf`: a swing LOW for a
+        SELL, a swing HIGH for a BUY (closest to price by distance). Returns
+        (level, beyond) where beyond = price is already at/through the scan's extreme
+        (a fresh low for SELL / high for BUY). (None, False) if not enough data."""
+        s = max(1, int(strength))
+        bars = ctx.bars_at(tf, int(lookback))
+        if not bars or len(bars) < (2 * s + 1):
+            return None, False
+        price = ctx.mid
+        if direction == "SELL":
+            levels = [bars[i]["low"] for i in range(s, len(bars) - s)
+                      if all(bars[i]["low"] <= bars[i + k]["low"]
+                             for k in range(-s, s + 1) if k)]
+            edge = min(b["low"] for b in bars)
+            beyond = price <= edge
+        else:
+            levels = [bars[i]["high"] for i in range(s, len(bars) - s)
+                      if all(bars[i]["high"] >= bars[i + k]["high"]
+                             for k in range(-s, s + 1) if k)]
+            edge = max(b["high"] for b in bars)
+            beyond = price >= edge
+        if not levels:
+            return edge, beyond
+        return min(levels, key=lambda v: abs(v - price)), beyond
+
+    def _swing_room_block(self, ctx, direction):
+        """(blocked, why): block a FADE basket opened too close to the adverse swing
+        extreme — a SELL hugging/through the nearest swing LOW, a BUY hugging/through
+        the nearest swing HIGH. Buffer is ATR-scaled. None data / ATR -> don't block."""
+        if not getattr(self, "require_swing_room", False):
+            return False, ""
+        tf = getattr(self, "swing_room_tf", "M5")
+        level, beyond = self._nearest_swing(
+            ctx, direction, tf, getattr(self, "swing_room_lookback", 48),
+            getattr(self, "swing_room_strength", 2))
+        if level is None:
+            return False, ""                       # no data -> don't block
+        extreme = "low" if direction == "SELL" else "high"
+        if beyond:
+            return True, f"at/through a swing {extreme}"
+        atr = ctx.atr_at(getattr(self, "swing_room_atr_period", 14), tf)
+        buf = (atr or 0.0) * getattr(self, "swing_room_atr", 0.8)
+        if buf <= 0:
+            return False, ""                       # no ATR -> don't block
+        dist = abs(ctx.mid - level)
+        if dist < buf:
+            return True, (f"${dist:.2f} from swing {extreme} {level:.2f} "
+                          f"(need ${buf:.2f} = {getattr(self, 'swing_room_atr', 0.8)}×ATR)")
+        return False, ""
+
     def _rsi_block(self, ctx, direction):
         """(blocked, why): block a SELL when oversold / a BUY when overbought (the move
         is exhausted against a fresh entry). None RSI -> don't block."""
@@ -100,9 +169,12 @@ class EntryGuards:
         return False, ""
 
     def _guard_block(self, ctx, direction):
-        """Run both entry guards. Returns (blocked, why) — why is the first reason
-        that blocks (support/room before RSI)."""
+        """Run the entry guards. Returns (blocked, why) — why is the first reason that
+        blocks (support/room -> swing-room -> RSI)."""
         blocked, why = self._no_room(ctx, direction)
+        if blocked:
+            return True, why
+        blocked, why = self._swing_room_block(ctx, direction)
         if blocked:
             return True, why
         return self._rsi_block(ctx, direction)
