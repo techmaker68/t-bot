@@ -171,6 +171,14 @@ BASKET_TRAIL_ARM = 3.4
 BASKET_TRAIL_GIVEBACK = 1.0
 BASKET_TRAIL_FLOOR = 2.4
 
+# RANGE-SCALP v2 leg count (grid_range_scalp_break_v2 / grid_range_scalp_ma_v2 only).
+# How many 0.01-lot legs each basket bursts and caps at. Fewer legs = smaller loss
+# when the range breaks (the break is the stop): with a $20 range the break loss is
+# roughly  (range/2) x legs  ->  2 legs ~= -$20, 6 legs ~= -$60. Dashboard-editable
+# (Config tab), applied live. Only the v2 range strategies read it; everything else
+# ignores it. 6 = the default (lower it live from the dashboard if you want fewer).
+RANGE_BURST = 6
+
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
@@ -280,6 +288,8 @@ _EDITABLE = {
     # Daily P&L gate (per instance, applied live). 0 = OFF for either.
     "DAILY_PROFIT_TARGET":    (float, lambda v: v >= 0,                   False),
     "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
+    # Range-scalp v2 leg count (how many 0.01 legs a basket bursts/caps at).
+    "RANGE_BURST":            (int,   lambda v: 1 <= v <= 12,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

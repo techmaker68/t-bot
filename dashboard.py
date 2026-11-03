@@ -316,6 +316,8 @@ PAGE = """
         <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day reaches this (an open basket still finishes). Resets at 8am PKT. 0 = off.</small></label>
       <label>Daily loss limit ($) <input id="cfg_DAILY_LOSS_LIMIT" type="number" step="1" max="0">
         <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day falls to this (NEGATIVE, e.g. -100). Resets at 8am PKT. 0 = off.</small></label>
+      <label>Range-scalp legs (burst) <input id="cfg_RANGE_BURST" type="number" step="1" min="1" max="12">
+        <small class="cfgdesc">v2 Range Scalp only: how many 0.01 legs each basket stacks (and caps at). Fewer = smaller loss when the range breaks — with a $20 range, ~(range/2 × legs): 2 legs ≈ −$20, 6 ≈ −$60. Ignored by other strategies.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -592,7 +594,7 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','DRY_RUN'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED'];
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
