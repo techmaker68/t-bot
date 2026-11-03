@@ -24,6 +24,8 @@ from .grid_basket_scalp_structure import GridBasketScalpStructure
 from .grid_basket_scalp_layered_swing import GridBasketScalpLayeredSwing
 from .grid_basket_scalp_layered_swing_flip import GridBasketScalpLayeredSwingFlip
 from .grid_basket_scalp_ma_cross import GridBasketScalpMaCross
+from .grid_range_scalp_break import GridRangeScalpBreak
+from .grid_range_scalp_ma import GridRangeScalpMa
 from .basket_scalp_ema_pullback import BasketScalpEmaPullback
 from .basket_scalp_ema_pullback_slow import BasketScalpEmaPullbackSlow
 from .regime_router import RegimeRouter
@@ -42,6 +44,8 @@ _STRATEGY_CLASSES = {
     GridBasketScalpLayeredSwing.key: GridBasketScalpLayeredSwing,
     GridBasketScalpLayeredSwingFlip.key: GridBasketScalpLayeredSwingFlip,
     GridBasketScalpMaCross.key: GridBasketScalpMaCross,
+    GridRangeScalpBreak.key: GridRangeScalpBreak,
+    GridRangeScalpMa.key: GridRangeScalpMa,
     BasketScalpEmaPullback.key: BasketScalpEmaPullback,
     BasketScalpEmaPullbackSlow.key: BasketScalpEmaPullbackSlow,
     RegimeRouter.key: RegimeRouter,
