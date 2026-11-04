@@ -31,6 +31,7 @@ from .grid_range_scalp_ma_v2 import GridRangeScalpMaV2
 from .basket_scalp_ema_pullback import BasketScalpEmaPullback
 from .basket_scalp_ema_pullback_slow import BasketScalpEmaPullbackSlow
 from .regime_router import RegimeRouter
+from .trend_rider import TrendRider
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -53,6 +54,7 @@ _STRATEGY_CLASSES = {
     BasketScalpEmaPullback.key: BasketScalpEmaPullback,
     BasketScalpEmaPullbackSlow.key: BasketScalpEmaPullbackSlow,
     RegimeRouter.key: RegimeRouter,
+    TrendRider.key: TrendRider,
 }
 
 
