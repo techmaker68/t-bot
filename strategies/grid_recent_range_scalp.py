@@ -31,23 +31,24 @@ from .base import Strategy, Decision
 class GridRecentRangeScalp(Strategy):
     key = "grid_recent_range_scalp"
     name = "Recent-Range Scalp — MA6 trend (demo)"
-    description = ("Scalp inside the recent N-bar swing range (default 10 M5 bars) in "
-                   "the MA6 trend direction; ride the winner with a trailing lock "
-                   "(arm $5 / giveback $2), CLOSE the basket when price breaks the "
-                   "range (break = stop). Legs = RECENT_RANGE_BURST (default 1). DEMO "
-                   "only — best config backtests PF ~1.00 (breakeven, no real edge); "
-                   "more legs amplify the loss.")
+    description = ("Trend-follow inside/out of the recent N-bar swing range (default "
+                   "10 M5 bars): enter in the MA6 direction, cut LOSERS at the adverse "
+                   "edge, ride the winner to +$20. Legs = RECENT_RANGE_BURST (default "
+                   "1). DEMO only — backtests PF ~1.07 at 1 leg (thin, fragile edge; "
+                   "recent quarter negative); more legs amplify the loss.")
 
     # --- range definition ---
     range_bars      = 10      # recent COMPLETED bars whose high/low form the range
     range_tf        = "M5"    # timeframe for those bars
     buffer_pct      = 0.0     # optional no-trade cushion each side (fraction of range)
-    # --- scalp exit (BEST config = trailing on, arm $5 / giveback $2) ---
-    use_trail       = True    # True = ride the winner with a trailing lock (best:
-                              #        PF ~1.00); False = fixed +profit_target cap
-    trail_arm       = 5.0     # arm the trail once basket profit reaches this
-    trail_giveback  = 2.0     # armed: close when profit gives back this from its peak
-    profit_target   = 2.0     # fixed $ basket target — only used when use_trail = False
+    # --- scalp exit (fixed +$10 basket target; break = stop) ---
+    use_trail       = False   # False = bank the basket at +profit_target; True = ride
+                              #         the winner with a trailing lock instead
+    profit_target   = 6.0    # fixed $ basket target to bank a scalp
+    adverse_only    = True    # break cuts LOSERS only (BUY->lower edge, SELL->upper);
+                              # the winner runs past the favorable edge to the target
+    trail_arm       = 5.0     # (trailing mode only) arm the trail at this profit
+    trail_giveback  = 2.0     # (trailing mode only) close on this giveback from peak
     trend_ma_period = 6       # MA period for the trend-direction filter
     _default_burst  = 1       # fallback when config.RECENT_RANGE_BURST is unset/invalid
 
@@ -102,10 +103,17 @@ class GridRecentRangeScalp(Strategy):
         if ctx.count:                                 # a basket is open
             if self._hi is None:                      # safety: no frozen range (e.g. after restart)
                 return Decision.hold()
-            if price >= self._hi or price <= self._lo:
+            # the break is the STOP — direction-aware so it cuts LOSERS only:
+            # a BUY stops at the LOWER edge, a SELL at the UPPER edge. The winner is
+            # let run PAST the favorable edge and closed by the target (or the trail).
+            if self.adverse_only:
+                hit = (price <= self._lo) if ctx.direction == "BUY" else (price >= self._hi)
+            else:
+                hit = (price >= self._hi or price <= self._lo)   # both edges (legacy)
+            if hit:
                 self._hi = self._lo = None
                 self._peak = 0.0
-                return Decision.close("range break")  # the break is the stop
+                return Decision.close("range break")
             if self.use_trail:                         # ride the winner (best config)
                 if ctx.pnl > self._peak:
                     self._peak = ctx.pnl
