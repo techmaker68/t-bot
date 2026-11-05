@@ -11,6 +11,7 @@ it (and closes the basket if not in dry-run).
 This UI is local-only (binds to 127.0.0.1) — it is not exposed to the internet.
 """
 
+import os
 import logging
 import threading
 from collections import deque
@@ -414,6 +415,9 @@ PAGE = """
         <select id="dayPick" onchange="pickDay(this.value)">
           <option value="">Pick a day…</option>
         </select>
+        <span style="width:1px;height:20px;background:var(--line)"></span>
+        <button class="fbtn" style="border-color:var(--red);color:var(--red)" onclick="clearData()"
+          title="Delete this instance's stored trade history and reset the daily P&amp;L so you can monitor fresh. A backup is saved first; any OPEN trade is left untouched.">🗑 Clear all data</button>
       </div>
     </div>
     <div class="perf">
@@ -464,6 +468,14 @@ async function act(what){
 }
 function killIt(){
   if(confirm('Stop the bot and CLOSE ALL open trades now?')) act('stop');
+}
+async function clearData(){
+  if(!confirm('Clear ALL stored trade data and P&L for this instance? The trade history is deleted and the daily P&L resets so you can monitor fresh. A backup is saved first, and any OPEN trade is left untouched.')) return;
+  let j={}; try{ j=await (await fetch('/api/clear_data',{method:'POST'})).json(); }catch(e){}
+  if(j && j.ok===false){ alert('Not cleared: '+(j.msg||'error')); return; }
+  curRange='all';
+  document.querySelectorAll('.filters [data-range]').forEach(b=>b.classList.toggle('active', b.dataset.range==='all'));
+  refresh(); refreshTrades();
 }
 async function post(path){
   const r = await fetch(path, {method:'POST'});
@@ -1417,6 +1429,30 @@ def api_basket_stop():
         else:
             _log_sink("[UI] Basket stop reset to strategy default.")
     return jsonify({"ok": True, **st})
+
+
+@app.route("/api/clear_data", methods=["POST"])
+def api_clear_data():
+    """Clear this instance's stored trade history AND reset the daily P&L gate, so
+    the dashboard starts monitoring from zero. The current trades.json is backed up
+    first (data/backups/). Works whether the engine is running or stopped. Any OPEN
+    position is left untouched (this is not a close/flatten)."""
+    with _lock:
+        eng = _need_engine()
+        if eng is not None:
+            res = eng.clear_data()                 # engine resets its in-memory stats too
+        else:
+            n = store.clear_trades(backup=True)     # stopped: clear the files directly
+            try:
+                dsp = os.path.join(config.DATA_DIR, "daily_state.json")
+                if os.path.exists(dsp):
+                    os.remove(dsp)
+            except OSError:
+                pass
+            res = {"cleared": n}
+        _log_sink(f"[UI] Cleared all trade data & P&L ({res.get('cleared', 0)} rounds). "
+                  f"Monitoring fresh.")
+    return jsonify({"ok": True, **res})
 
 
 @app.route("/api/kill_price", methods=["POST"])

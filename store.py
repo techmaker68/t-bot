@@ -117,6 +117,33 @@ def backup_trades(reason=None):
             return None
 
 
+def clear_trades(backup=True):
+    """Empty the trades file so stats start fresh. Backs up the current file first
+    (a timestamped copy in data/backups/) unless backup=False or there's nothing to
+    back up. Returns the number of trade rounds that were cleared. Never raises.
+    """
+    with _lock:
+        existing = load_trades()
+        n = len(existing)
+        if backup and existing:
+            backup_trades("clear")
+        _ensure_dir()
+        tmp = TRADES_FILE + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("[]")
+            os.replace(tmp, TRADES_FILE)
+        except OSError:
+            try:                                   # fallback: overwrite in place
+                with open(TRADES_FILE, "w", encoding="utf-8") as f:
+                    f.write("[]")
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+        return n
+
+
 def compute_stats(trades):
     """Summary stats used by the dashboard cards and circles."""
     n = len(trades)

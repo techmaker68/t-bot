@@ -304,6 +304,22 @@ class TradingEngine:
                          f"{lim:.2f} — no new baskets until {int(getattr(config,'DAILY_RESET_HOUR_PKT',14))}:00 PKT.")
         return self._daily_done
 
+    def clear_data(self):
+        """Clear this instance's stored trade history and reset the daily P&L gate,
+        so the dashboard starts monitoring from zero. The current trades.json is
+        BACKED UP first (data/backups/). Does NOT touch any open position or stop
+        the engine — only the recorded history and the daily counter are reset.
+        Returns {"cleared": <rounds removed>}."""
+        with self._ctl_lock:
+            n = store.clear_trades(backup=True)
+            self._daily_realized = 0.0
+            self._daily_done = False
+            self._save_daily_state()
+            self.status["stats"] = store.compute_stats([])
+            self.log(f"Cleared all trade data & P&L ({n} rounds); daily gate reset. "
+                     f"Monitoring fresh (open position, if any, left untouched).")
+        return {"cleared": n}
+
     def set_basket_stop(self, mode, value=None):
         """Live-set the basket stop WITHOUT a restart (applies next loop). `mode`:
           "default"/"reset"/""   -> the strategy's built-in $ stop
