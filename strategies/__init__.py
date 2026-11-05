@@ -28,6 +28,7 @@ from .grid_range_scalp_break import GridRangeScalpBreak
 from .grid_range_scalp_ma import GridRangeScalpMa
 from .grid_range_scalp_break_v2 import GridRangeScalpBreakV2
 from .grid_range_scalp_ma_v2 import GridRangeScalpMaV2
+from .grid_recent_range_scalp import GridRecentRangeScalp
 from .basket_scalp_ema_pullback import BasketScalpEmaPullback
 from .basket_scalp_ema_pullback_slow import BasketScalpEmaPullbackSlow
 from .regime_router import RegimeRouter
@@ -51,6 +52,7 @@ _STRATEGY_CLASSES = {
     GridRangeScalpMa.key: GridRangeScalpMa,
     GridRangeScalpBreakV2.key: GridRangeScalpBreakV2,
     GridRangeScalpMaV2.key: GridRangeScalpMaV2,
+    GridRecentRangeScalp.key: GridRecentRangeScalp,
     BasketScalpEmaPullback.key: BasketScalpEmaPullback,
     BasketScalpEmaPullbackSlow.key: BasketScalpEmaPullbackSlow,
     RegimeRouter.key: RegimeRouter,

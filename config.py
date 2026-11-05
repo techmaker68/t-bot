@@ -179,6 +179,13 @@ BASKET_TRAIL_FLOOR = 2.4
 # ignores it. 6 = the default (lower it live from the dashboard if you want fewer).
 RANGE_BURST = 6
 
+# RECENT-RANGE SCALP leg count (grid_recent_range_scalp only). How many 0.01-lot
+# legs each basket stacks (and caps at). 1 = single leg = the best/safe config
+# (backtests PF ~0.98-1.00 at 1 leg; MORE legs amplify the loss — burst 6 hit a
+# -$1022 basket). Dashboard-editable (Config tab), applied live. Only this one
+# strategy reads it; everything else ignores it.
+RECENT_RANGE_BURST = 1
+
 # TREND RIDER stop (strategy 'trend_rider' only). The small, bounded floating-$ loss
 # at which the single position is cut ("basket stop" in the UI). NEGATIVE $. This is
 # the stoppable-loss half of the positive-skew edge — the winner is left uncapped
@@ -298,6 +305,8 @@ _EDITABLE = {
     "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
     # Range-scalp v2 leg count (how many 0.01 legs a basket bursts/caps at).
     "RANGE_BURST":            (int,   lambda v: 1 <= v <= 12,             False),
+    # Recent-range scalp leg count (grid_recent_range_scalp only).
+    "RECENT_RANGE_BURST":     (int,   lambda v: 1 <= v <= 12,             False),
     # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position
     # is cut. Only trend_rider reads it.
     "TREND_RIDER_STOP":       (float, lambda v: -1000 <= v < 0,          False),
