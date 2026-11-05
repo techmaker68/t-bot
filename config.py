@@ -179,6 +179,14 @@ BASKET_TRAIL_FLOOR = 2.4
 # ignores it. 6 = the default (lower it live from the dashboard if you want fewer).
 RANGE_BURST = 6
 
+# TREND RIDER stop (strategy 'trend_rider' only). The small, bounded floating-$ loss
+# at which the single position is cut ("basket stop" in the UI). NEGATIVE $. This is
+# the stoppable-loss half of the positive-skew edge — the winner is left uncapped
+# (rides to the trend flip), only the loss is capped here. Dashboard-editable (Config
+# tab), applied live. Only trend_rider reads it; every other strategy ignores it.
+# -5.0 = the validated default (backtests: -2 to -8 all PF ~1.11-1.14).
+TREND_RIDER_STOP = -5.0
+
 # How many bars back to measure the MA slope over, for the slope-confirmed
 # strategy (grid_trend_confirmed). Bigger = steadier/slower confirmation.
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
@@ -290,6 +298,9 @@ _EDITABLE = {
     "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
     # Range-scalp v2 leg count (how many 0.01 legs a basket bursts/caps at).
     "RANGE_BURST":            (int,   lambda v: 1 <= v <= 12,             False),
+    # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position
+    # is cut. Only trend_rider reads it.
+    "TREND_RIDER_STOP":       (float, lambda v: -1000 <= v < 0,          False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

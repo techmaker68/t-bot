@@ -36,8 +36,10 @@ HONEST NOTE
   at best, not a money printer. The trailing winner is the edge, so DON'T winner-cap
   it when scoring. Demo only, fixed 0.01 lot.
 
-CONFIG (class attrs): hard_stop, trail_arm, trail_giveback, close_on_flip,
-  entry_confirm, use_news_filter, news_blackout_min, plus the inherited signal knobs
+CONFIG: hard_stop (a live property reading config.TREND_RIDER_STOP, dashboard-
+  editable; falls back to _default_stop, and a setattr pins a fixed value for
+  backtests), plus class attrs trail_arm, trail_giveback, close_on_flip,
+  entry_confirm, use_news_filter, news_blackout_min and the inherited signal knobs
   (st_period, st_mult, ema_fast, ema_slow, use_rsi).
 """
 
@@ -63,7 +65,7 @@ class TrendRider(GridBasketScalpSupertrend):
     use_rsi = False        # ride momentum; don't fade overbought in a trend
 
     # --- positive-skew exits: small loss, big trailed (uncapped) win ---
-    hard_stop      = -5.0  # small bounded loss ($ floating) — the stoppable loss
+    _default_stop  = -5.0  # fallback when config.TREND_RIDER_STOP is unset/invalid
     trail_arm      = 3.0   # arm the trail once profit reaches this
     trail_giveback = 1.0   # armed: close when profit gives back this from its PEAK
     close_on_flip  = True  # also exit if the trend signal flips opposite
@@ -74,12 +76,32 @@ class TrendRider(GridBasketScalpSupertrend):
     news_blackout_min = 30     # minutes each side of an event
 
     def __init__(self, config):
+        self._hard_stop_override = None   # set this (e.g. backtest) to pin a value
         super().__init__(config)
         self._peak = 0.0
         self._armed = False
         self._sig_dir = None
         self._sig_n = 0
         self._events = self._load_events()
+
+    # -- stop: dashboard-editable via config.TREND_RIDER_STOP (live), with a
+    #    setter so backtest overrides (setattr) still pin a fixed value ----------
+    @property
+    def hard_stop(self):
+        if self._hard_stop_override is not None:
+            return self._hard_stop_override
+        v = getattr(self.config, "TREND_RIDER_STOP", None)
+        try:
+            fv = float(v)
+            if fv < 0:
+                return fv
+        except (TypeError, ValueError):
+            pass
+        return self._default_stop
+
+    @hard_stop.setter
+    def hard_stop(self, value):
+        self._hard_stop_override = value
 
     # -- news events -------------------------------------------------------
     def _load_events(self):
