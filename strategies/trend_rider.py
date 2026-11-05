@@ -63,6 +63,9 @@ class TrendRider(GridBasketScalpSupertrend):
     burst_open = 0
     base_lot = None        # None -> config.LOT (0.01)
     use_rsi = False        # ride momentum; don't fade overbought in a trend
+    st_mult = 5.0          # wider Supertrend band than the basket default (3.0): fewer,
+                           # cleaner trend rides. Tuned best (PF 1.27, 4/4 quarters); the
+                           # stop is insensitive but this +2 is the signal lever.
 
     # --- positive-skew exits: small loss, big trailed (uncapped) win ---
     _default_stop  = -5.0  # fallback when config.TREND_RIDER_STOP is unset/invalid
