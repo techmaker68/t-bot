@@ -186,8 +186,34 @@ class Strategy:
     adx_period = 14        # Wilder ADX period
     adx_tf     = "M5"      # timeframe the ADX is measured on
 
+    # --- HYBRID entry cadence (entries only on a NEW bar; exits every cycle) -----
+    # When entries_on_new_bar_only is True, a new OPEN or a grid ADD is only taken
+    # on the FIRST engine cycle of each new entry_bar_tf bar — NOT every ~1s loop.
+    # EXITS (CLOSE/CLOSE_ONE) are NEVER gated, so the +$ target and safety stop
+    # still run every cycle. This is the "bar-timed entries + 1s stop" design that
+    # was the only cadence to survive live-faithful tick/second backtesting: letting
+    # entries fire every loop makes a basket scalper stack a leg on every intra-bar
+    # wiggle and it collapses (see session research 2026-11-06).
+    entries_on_new_bar_only = False
+    entry_bar_tf            = "M5"
+
+    # --- shared MACD direction-agreement ENTRY filter (off by default) ----------
+    # When macd_filter is True, an OPEN/ADD is only allowed when the MACD histogram
+    # on macd_tf AGREES with the trade direction (BUY needs hist > 0, SELL needs
+    # hist < 0). EXITS are never blocked. Pairs with the ADX gate on the hybrid
+    # strategies. Same maths live and in backtest (completed bars only, no look-ahead).
+    macd_filter  = False
+    macd_fast    = 12
+    macd_slow    = 26
+    macd_signal  = 9
+    macd_tf      = "M5"
+
+    # Bar-timeframe -> seconds, for the entries-on-new-bar gate.
+    _TF_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600}
+
     def __init__(self, config):
         self.config = config
+        self._last_entry_bar = None    # bucket of the last cycle (hybrid cadence)
 
     def signal(self, ctx):
         """Direction a NEW basket would open right now ('BUY'/'SELL'/None).
@@ -204,16 +230,65 @@ class Strategy:
     #    filters (ADX). Keep strategy files focused on their own logic; the gate
     #    lives here so it applies uniformly and is never double-counted. ----------
     def decide(self, ctx):
+        # Track the entry-bar bucket on EVERY cycle so the "new bar" edge is seen on
+        # the first loop of each bar (exactly as the backtest hybrid gate did). Cheap
+        # and harmless for strategies that don't use the hybrid cadence.
+        new_bar = self._mark_entry_bar(ctx)
         d = self.evaluate(ctx)
         if d is None or d.kind not in (Decision.OPEN, Decision.ADD):
-            return d
+            return d                       # exits / holds pass straight through
+        # --- HYBRID CADENCE: entries only on a new bar (never blocks exits) ------
+        if getattr(self, "entries_on_new_bar_only", False) and not new_bar:
+            return Decision.hold(f"waiting for {self.entry_bar_tf} bar")
+        # --- ADX trend-strength gate --------------------------------------------
         thr = float(getattr(self, "adx_min", 0) or 0)
         if thr > 0 and getattr(self.config, "ADX_FILTER_ENABLED", True):
             a = self._adx_value(ctx)
             if a is None or a < thr:
                 shown = "n/a" if a is None else f"{a:.0f}"
                 return Decision.hold(f"ADX {shown}<{thr:g}")
+        # --- MACD direction-agreement gate --------------------------------------
+        if getattr(self, "macd_filter", False):
+            h = self._macd_hist(ctx)
+            if h is None:
+                return Decision.hold("MACD warmup")
+            if d.direction == "BUY" and h <= 0:
+                return Decision.hold("MACD bearish")
+            if d.direction == "SELL" and h >= 0:
+                return Decision.hold("MACD bullish")
         return d
+
+    def _mark_entry_bar(self, ctx):
+        """Update the current entry-bar bucket; return True on the FIRST cycle of a
+        new bar. Used by the entries-on-new-bar hybrid gate (a no-op otherwise)."""
+        sec = self._TF_SECONDS.get(getattr(self, "entry_bar_tf", "M5"), 300) or 300
+        t = int(getattr(ctx.tick, "time", 0) or 0)
+        cur = t // sec
+        prev = getattr(self, "_last_entry_bar", None)
+        self._last_entry_bar = cur
+        return cur != prev
+
+    def _macd_hist(self, ctx):
+        """MACD histogram (macd line - signal) on macd_tf from completed bars.
+        >0 bullish momentum, <0 bearish. None until enough history. Same maths live
+        and in backtest (completed bars only, no look-ahead)."""
+        fast = int(self.macd_fast); slow = int(self.macd_slow); sig = int(self.macd_signal)
+        need = max(slow * 3 + sig, 60)
+        bars = ctx.bars_at(getattr(self, "macd_tf", "M5"), need)
+        if not bars or len(bars) < slow + sig:
+            return None
+        closes = [b["close"] for b in bars]
+
+        def _ema(vals, p):
+            k = 2.0 / (p + 1); e = None; out = []
+            for v in vals:
+                e = v if e is None else (v - e) * k + e
+                out.append(e)
+            return out
+
+        line = [f - s for f, s in zip(_ema(closes, fast), _ema(closes, slow))]
+        signal = _ema(line, sig)
+        return line[-1] - signal[-1]
 
     def _adx_value(self, ctx):
         """Wilder ADX(adx_period) on adx_tf from completed bars (windowed; no
@@ -257,7 +332,12 @@ class Strategy:
         for the dashboard's per-strategy display. (Reflects the configured filter;
         the live ADX_FILTER_ENABLED switch can still turn ADX off fleet-wide.)"""
         out = []
+        if getattr(cls, "entries_on_new_bar_only", False):
+            out.append(f"Entries: {cls.entry_bar_tf} bar close only")
         thr = getattr(cls, "adx_min", 0) or 0
         if thr and thr > 0:
             out.append(f"ADX({int(cls.adx_period)})≥{thr:g} on {cls.adx_tf}")
+        if getattr(cls, "macd_filter", False):
+            out.append(f"MACD({int(cls.macd_fast)},{int(cls.macd_slow)},"
+                       f"{int(cls.macd_signal)}) dir on {cls.macd_tf}")
         return out

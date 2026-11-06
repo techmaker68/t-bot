@@ -15,6 +15,8 @@ from .base import Strategy, Decision, Context      # re-exported for convenience
 from .grid_basket_scalp import GridBasketScalp
 from .grid_basket_scalp_ma200 import GridBasketScalpMA200
 from .grid_basket_scalp_ma210 import GridBasketScalpMA210
+from .grid_basket_scalp_hybrid import GridBasketScalpHybrid
+from .grid_basket_scalp_ma210_hybrid import GridBasketScalpMA210Hybrid
 from .grid_basket_scalp_recovery import GridBasketScalpRecovery
 from .grid_basket_scalp_layered import GridBasketScalpLayered
 from .grid_basket_scalp_layered_pd import GridBasketScalpLayeredPD
@@ -39,6 +41,8 @@ _STRATEGY_CLASSES = {
     GridBasketScalp.key: GridBasketScalp,
     GridBasketScalpMA200.key: GridBasketScalpMA200,
     GridBasketScalpMA210.key: GridBasketScalpMA210,
+    GridBasketScalpHybrid.key: GridBasketScalpHybrid,
+    GridBasketScalpMA210Hybrid.key: GridBasketScalpMA210Hybrid,
     GridBasketScalpRecovery.key: GridBasketScalpRecovery,
     GridBasketScalpLayered.key: GridBasketScalpLayered,
     GridBasketScalpLayeredPD.key: GridBasketScalpLayeredPD,
