@@ -323,6 +323,8 @@ PAGE = """
         <small class="cfgdesc">Trend Rider only: the bounded floating-$ loss at which the single position is cut (NEGATIVE, e.g. −5). The winner is left uncapped (rides to the trend flip) — only the loss is capped here. −5 = default (−2 to −8 all backtest PF ≈ 1.1). Ignored by other strategies.</small></label>
       <label>Recent-range scalp legs (burst) <input id="cfg_RECENT_RANGE_BURST" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">Recent-Range Scalp only: how many 0.01 legs each basket stacks (and caps at). 1 = single leg = best/safe (backtest PF ~0.98–1.00). MORE legs amplify the loss — a break closes all legs together (burst 6 hit a −$1022 basket). Ignored by other strategies.</small></label>
+      <label>ADX trend filter <select id="cfg_ADX_FILTER_ENABLED" onchange="showStratDesc()"><option value="true">ON</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">Fleet-wide ON/OFF for the ADX(14)≥30 entry filter. ON = the strategies tagged with an ADX badge below only OPEN/ADD while the market is trending (ADX above the threshold); exits never blocked. OFF = raw entries on every strategy. Which strategies carry the filter is shown per-strategy in the box above. Backtest-chosen; the &gt;1 PFs are unvalidated until tick-replay.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -610,8 +612,9 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','TREND_RIDER_STOP','RECENT_RANGE_BURST','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED'];
+let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
   document.getElementById('trailfields').style.display = on ? 'contents' : 'none';
@@ -626,15 +629,29 @@ function esc(x){ return (x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 function showStratDesc(){
   const sel=document.getElementById('cfg_STRATEGY');
   const info=STRAT_INFO[sel.value];
+  const fl=(STRAT_FILTERS[sel.value]||[]);
+  const adxOn=(document.getElementById('cfg_ADX_FILTER_ENABLED')||{}).value!=='false';
+  let badge='';
+  if(fl.length){
+    const txt='Filters: '+fl.join(', ')+(adxOn?'':' (currently OFF fleet-wide)');
+    badge=' <span style="font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid '
+      +(adxOn?'var(--green);color:var(--green)':'var(--muted,#888);color:var(--muted,#888)')
+      +'">'+esc(txt)+'</span>';
+  } else {
+    badge=' <span style="font-size:11px;color:var(--muted,#888)">No entry filters</span>';
+  }
   document.getElementById('cfgStratDesc').innerHTML =
-    info ? '<b>'+esc(info.name)+'</b> — '+esc(info.description) : 'Select a strategy to see what it does.';
+    info ? '<b>'+esc(info.name)+'</b>'+badge+' — '+esc(info.description) : 'Select a strategy to see what it does.';
 }
 async function loadConfig(){
   let d; try{ d=await (await fetch('/api/config')).json(); }catch(e){ return; }
-  STRAT_INFO={};
-  (d.strategies||[]).forEach(s=>{ STRAT_INFO[s.key]={name:s.name,description:s.description}; });
+  STRAT_INFO={}; STRAT_FILTERS={};
+  (d.strategies||[]).forEach(s=>{ STRAT_INFO[s.key]={name:s.name,description:s.description}; STRAT_FILTERS[s.key]=s.filters||[]; });
   const sel=document.getElementById('cfg_STRATEGY');
-  sel.innerHTML=(d.strategies||[]).map(s=>'<option value="'+s.key+'">'+esc(s.name)+'</option>').join('');
+  sel.innerHTML=(d.strategies||[]).map(s=>{
+    const tag=(s.filters&&s.filters.length)?'  ·  '+s.filters.join(', '):'';
+    return '<option value="'+s.key+'">'+esc(s.name+tag)+'</option>';
+  }).join('');
   const s=d.settings||{};
   for(const k of CFG_KEYS){
     const el=document.getElementById('cfg_'+k); if(!el||!s[k]) continue;

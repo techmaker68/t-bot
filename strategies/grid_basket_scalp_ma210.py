@@ -35,6 +35,7 @@ from .grid_basket_scalp import GridBasketScalp
 class GridBasketScalpMA210(GridBasketScalp):
     key = "grid_basket_scalp_ma210"
     name = "Grid Basket Scalp — MA210"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.96->0.98, less bleed)
     description = ("Same burst-basket scalper as the MA200 variant but the trend "
                   "comes from a 210-bar MA (the sweet spot from the gold M5 sweep: "
                   "only profitable setting on the full window, best across "

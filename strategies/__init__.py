@@ -72,6 +72,8 @@ def get_strategy(key, config):
 
 
 def list_strategies():
-    """Metadata for all strategies (for the dashboard)."""
-    return [{"key": c.key, "name": c.name, "description": c.description}
+    """Metadata for all strategies (for the dashboard), incl. the shared entry
+    filters each one applies (e.g. 'ADX(14)≥30 on M5') so the UI can show them."""
+    return [{"key": c.key, "name": c.name, "description": c.description,
+             "filters": c.active_filters()}
             for c in _STRATEGY_CLASSES.values()]

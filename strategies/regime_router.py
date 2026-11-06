@@ -185,7 +185,11 @@ class RegimeRouter(Strategy):
         self._sync_stop()
         # propagate the engine's logger to whoever is trading
         self._active.log = getattr(self, "log", lambda _m: None)
-        return self._active.evaluate(ctx)
+        # delegate via decide() (not evaluate()) so the active sub-strategy's OWN shared
+        # entry filter (e.g. its ADX gate) still applies when reached through the router,
+        # exactly as it would running standalone. The router's own adx_min is 0, so this
+        # gates once (at the sub) with no double-counting.
+        return self._active.decide(ctx)
 
     def signal(self, ctx):
         """Direction for the dashboard: the ACTIVE sub-strategy's signal; when flat,

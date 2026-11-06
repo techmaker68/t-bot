@@ -15,6 +15,7 @@ from .range_scalp_v2_base import RangeScalpV2
 class GridRangeScalpMaV2(RangeScalpV2):
     key = "grid_range_scalp_ma_v2"
     name = "Range Scalp — MA6 trend (v2)"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.91->0.94, less bleed)
     description = ("v2: entry-anchored band (bounded break loss) + dashboard burst "
                   "(RANGE_BURST, default 6). TREND = MA6 (price vs the 30-min MA, "
                   "same as Plain Scalp / Layered): BUY above, SELL below. Demo only.")

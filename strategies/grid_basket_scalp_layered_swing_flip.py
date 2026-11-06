@@ -35,6 +35,7 @@ from .base import Decision
 class GridBasketScalpLayeredSwingFlip(GridBasketScalpLayeredSwing):
     key = "grid_basket_scalp_layered_swing_flip"
     name = "Grid Basket Scalp — Layered + Swing + Trend-Flip exit"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.98->1.09 PF, 2/4 quarters)
     description = ("Layered + swing guard, but the basket's hard exit is a TREND FLIP "
                   "(fast/slow MA cross turns against it) instead of a fixed-$ stop — "
                   "cut when the trend reverses, not at an arbitrary number. Wide "

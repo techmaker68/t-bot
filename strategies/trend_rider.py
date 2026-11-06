@@ -53,6 +53,7 @@ from .base import Decision
 class TrendRider(GridBasketScalpSupertrend):
     key = "trend_rider"
     name = "Trend Rider — positive-skew trend follower"
+    adx_min = 0   # ADX entry filter OFF (has its own positive-skew edge; not in the ADX sweep)
     description = ("Single-entry trend follower (Supertrend + EMA): SMALL stoppable "
                   "loss, winner LET RUN via a trailing lock (no profit cap) — the "
                   "positive-skew shape that can reach PF > 1. News-blackout filter on "

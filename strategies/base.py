@@ -175,6 +175,17 @@ class Strategy:
     name = "Base"
     description = "Base strategy (do nothing)."
 
+    # --- shared ADX trend-strength ENTRY filter (0 = off) -----------------------
+    # When adx_min > 0, a new OPEN or a grid ADD is only allowed while Wilder
+    # ADX(adx_period) on adx_tf is >= adx_min (i.e. the market is trending, not
+    # chopping). EXITS are never blocked. Backtesting showed ADX(14) >= 30 on M5
+    # lifts several basket-scalp variants' PF (see the per-strategy adx_min set on
+    # the strategies it helped). A live global kill-switch (config.ADX_FILTER_ENABLED,
+    # default True) can disable ALL ADX filters at once without touching code.
+    adx_min    = 0.0       # require ADX >= this to OPEN/ADD; 0 = filter off
+    adx_period = 14        # Wilder ADX period
+    adx_tf     = "M5"      # timeframe the ADX is measured on
+
     def __init__(self, config):
         self.config = config
 
@@ -188,3 +199,65 @@ class Strategy:
     def evaluate(self, ctx):
         """Return a Decision for this tick. Must be implemented by subclasses."""
         raise NotImplementedError
+
+    # -- engine/backtest entry point: run evaluate(), then apply SHARED entry
+    #    filters (ADX). Keep strategy files focused on their own logic; the gate
+    #    lives here so it applies uniformly and is never double-counted. ----------
+    def decide(self, ctx):
+        d = self.evaluate(ctx)
+        if d is None or d.kind not in (Decision.OPEN, Decision.ADD):
+            return d
+        thr = float(getattr(self, "adx_min", 0) or 0)
+        if thr > 0 and getattr(self.config, "ADX_FILTER_ENABLED", True):
+            a = self._adx_value(ctx)
+            if a is None or a < thr:
+                shown = "n/a" if a is None else f"{a:.0f}"
+                return Decision.hold(f"ADX {shown}<{thr:g}")
+        return d
+
+    def _adx_value(self, ctx):
+        """Wilder ADX(adx_period) on adx_tf from completed bars (windowed; no
+        look-ahead). None until enough history. Same maths live and in backtest."""
+        p = int(self.adx_period)
+        if p < 2:
+            return None
+        need = max(p * 6, 60)                 # enough window for the smoothing to settle
+        bars = ctx.bars_at(self.adx_tf, need)
+        if not bars or len(bars) < p * 2 + 2:
+            return None
+        n = len(bars)
+        tr = [0.0] * n; pdm = [0.0] * n; ndm = [0.0] * n
+        for i in range(1, n):
+            h = bars[i]["high"]; l = bars[i]["low"]
+            ph = bars[i - 1]["high"]; pl = bars[i - 1]["low"]; pc = bars[i - 1]["close"]
+            tr[i] = max(h - l, abs(h - pc), abs(l - pc))
+            up = h - ph; dn = pl - l
+            pdm[i] = up if (up > dn and up > 0) else 0.0
+            ndm[i] = dn if (dn > up and dn > 0) else 0.0
+        atr = sum(tr[1:p + 1]); spd = sum(pdm[1:p + 1]); snd = sum(ndm[1:p + 1])
+        dxs = []
+        for i in range(p + 1, n):
+            atr = atr - atr / p + tr[i]
+            spd = spd - spd / p + pdm[i]
+            snd = snd - snd / p + ndm[i]
+            if atr <= 0:
+                continue
+            pdi = 100 * spd / atr; ndi = 100 * snd / atr; s = pdi + ndi
+            dxs.append(100 * abs(pdi - ndi) / s if s > 0 else 0.0)
+        if len(dxs) < p:
+            return None
+        adx = sum(dxs[:p]) / p
+        for d in dxs[p:]:
+            adx = (adx * (p - 1) + d) / p
+        return adx
+
+    @classmethod
+    def active_filters(cls):
+        """Human-readable list of the shared entry filters this strategy applies,
+        for the dashboard's per-strategy display. (Reflects the configured filter;
+        the live ADX_FILTER_ENABLED switch can still turn ADX off fleet-wide.)"""
+        out = []
+        thr = getattr(cls, "adx_min", 0) or 0
+        if thr and thr > 0:
+            out.append(f"ADX({int(cls.adx_period)})≥{thr:g} on {cls.adx_tf}")
+        return out

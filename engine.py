@@ -763,8 +763,8 @@ class TradingEngine:
             except Exception:
                 self.status["strategy_ui"] = {}
 
-        # Execute the strategy's decision.
-        decision = self.strategy.evaluate(ctx)
+        # Execute the strategy's decision (decide() = evaluate() + shared ADX entry filter).
+        decision = self.strategy.decide(ctx)
         if (not self._history_ready
                 and decision.kind in (Decision.OPEN, Decision.ADD)):
             self.status["last_action"] = "waiting for deal reconciliation"

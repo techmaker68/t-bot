@@ -341,7 +341,7 @@ def simulate(strategy, bars, contract, spread, commission, symbol, warmup,
                       last_action_price=last_action, prev_mid=prev_mid)
         prev_mid = mid
 
-        d = strategy.evaluate(ctx)
+        d = strategy.decide(ctx)   # evaluate() + shared ADX entry filter
         k = d.kind
 
         if k == Decision.OPEN and not positions:

@@ -39,6 +39,7 @@ from .grid_basket_scalp_layered import GridBasketScalpLayered
 class GridBasketScalpLayeredPD(GridBasketScalpLayered):
     key = "grid_basket_scalp_layered_pd"
     name = "Grid Basket Scalp — Layered + Premium/Discount"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.97->1.12 PF, 3/4 quarters)
     description = ("Layered recovery with two extra entry gates: Premium/Discount "
                   "(SMC — short only in the upper half of the recent range, buy only "
                   "in the lower half) AND a 25/50/100-EMA ribbon regime filter (trade "

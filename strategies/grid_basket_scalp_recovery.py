@@ -46,6 +46,7 @@ from .base import Decision
 class GridBasketScalpRecovery(GridBasketScalp):
     key = "grid_basket_scalp_recovery"
     name = "Grid Basket Scalp — Recovery"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.89->0.93, less bleed)
     description = ("Basket scalp that, when stuck at a big floating loss, keeps "
                   "adding legs (averaging down) so a smaller bounce recovers the "
                   "whole basket to the +$ target. Bounded martingale: great in "

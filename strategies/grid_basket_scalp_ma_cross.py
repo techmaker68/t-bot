@@ -56,6 +56,7 @@ from .base import Decision
 class GridBasketScalpMaCross(GridBasketScalpLayered):
     key = "grid_basket_scalp_ma_cross"
     name = "Grid Basket Scalp — MA Cross (fast/slow)"
+    adx_min = 0   # ADX entry filter OFF (backtest: dead flat 0.85-0.90 at every threshold)
     description = ("Layered Recovery, but the direction comes from a fast/slow MA "
                   "crossover (fast above slow = long, below = short) instead of "
                   "price vs a single MA. Lags more, flips less, opens fewer and more "

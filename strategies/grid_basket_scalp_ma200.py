@@ -33,6 +33,7 @@ from .grid_basket_scalp_layered import GridBasketScalpLayered
 class GridBasketScalpMA200(GridBasketScalpLayered):
     key = "grid_basket_scalp_ma200"
     name = "Grid Basket Scalp — MA200"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.92->0.96, less bleed)
     description = ("Slow-trend basket scalper (price vs 200-bar MA, cross-only) "
                   "WITH layered recovery: a stuck basket is parked while a separate "
                   "same-direction recovery sub-basket scalps small wins, closing the "

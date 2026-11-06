@@ -199,6 +199,18 @@ TREND_RIDER_STOP = -5.0
 # (Strategy 1 "grid_trend" ignores this — it's cross-only.)
 TREND_SLOPE_LOOKBACK = 3
 
+# ADX trend-strength ENTRY filter — fleet-wide ON/OFF switch (dashboard-editable).
+# When True, strategies that declare an `adx_min` (currently ADX(14) ≥ 30 on M5, set
+# on the basket-scalp variants that backtested better WITH the filter) only OPEN a
+# new basket or ADD a grid leg while the market is trending (ADX above the threshold);
+# EXITS are never blocked. Backtesting showed ADX ≥ 30 pushes 5 variants' PF above 1
+# in-sample (layered_pd 1.12, recent-range 1.11, swing-flip 1.09, structure 1.08,
+# grid_basket_scalp 1.05) and reduces the loss on others — BUT those are per-second
+# scalpers measured on M5 bars, so treat the >1 PFs as UNVALIDATED until tick-replay.
+# Set False to disable the filter on EVERY strategy at once (back to raw entries).
+# Each strategy's own adx_min (shown per-strategy on the dashboard) stays in code.
+ADX_FILTER_ENABLED = True
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # EXECUTION / HOUSEKEEPING
@@ -310,6 +322,8 @@ _EDITABLE = {
     # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position
     # is cut. Only trend_rider reads it.
     "TREND_RIDER_STOP":       (float, lambda v: -1000 <= v < 0,          False),
+    # ADX trend-strength entry filter — fleet-wide ON/OFF (per-strategy adx_min in code).
+    "ADX_FILTER_ENABLED":     (bool,  lambda v: True,                     False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

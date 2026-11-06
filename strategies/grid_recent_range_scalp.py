@@ -31,6 +31,7 @@ from .base import Strategy, Decision
 class GridRecentRangeScalp(Strategy):
     key = "grid_recent_range_scalp"
     name = "Recent-Range Scalp — MA6 trend (demo)"
+    adx_min = 35   # ADX(14)>=35 entry filter — THIS strategy's best config (backtest 1.11 PF, 3/4q; vs 1.04 @30)
     description = ("Trend-follow inside/out of the recent N-bar swing range (default "
                    "10 M5 bars): enter in the MA6 direction, cut LOSERS at the adverse "
                    "edge, ride the winner to +$20. Legs = RECENT_RANGE_BURST (default "

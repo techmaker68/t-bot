@@ -41,6 +41,7 @@ from .base import Decision
 class BasketScalpEmaPullback(EntryGuards, GridBasketScalp):
     key = "basket_scalp_ema_pullback"
     name = "Basket Scalp — EMA Pullback (5m bias / 1m trigger)"
+    adx_min = 0    # ADX entry filter OFF (backtest: ADX HURT it, 0.83→0.76 on M1); SLOW child inherits this
     description = ("Basket scalper with a selective multi-timeframe entry: a 5m "
                   "EMA bias (close/EMA6/EMA20 + EMA20 slope, or SKIP if neutral) "
                   "plus a 1m pullback-to-EMA9-then-reclaim trigger. Same +$ target "

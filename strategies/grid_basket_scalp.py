@@ -43,6 +43,7 @@ from .base import Decision
 class GridBasketScalp(GridTrend):
     key = "grid_basket_scalp"
     name = "Grid Basket Scalp"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.96->1.05 PF, 3/4 quarters)
     description = ("Burst-stacker: opens several same-side 0.01 lots right away "
                   "(one per loop up to max), closes the WHOLE basket at a small +$ "
                   "target, flips on trend cross. Steady green in chop, blow-up risk "

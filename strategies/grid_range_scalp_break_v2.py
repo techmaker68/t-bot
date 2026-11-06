@@ -14,6 +14,7 @@ from .range_scalp_v2_base import RangeScalpV2
 class GridRangeScalpBreakV2(RangeScalpV2):
     key = "grid_range_scalp_break_v2"
     name = "Range Scalp — Breakout direction (v2)"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.92->0.95, less bleed)
     description = ("v2: entry-anchored band (bounded break loss) + dashboard burst "
                   "(RANGE_BURST, default 6). TREND = whichever edge last broke (BUY "
                   "on an up-break, SELL on a down-break). Demo only.")

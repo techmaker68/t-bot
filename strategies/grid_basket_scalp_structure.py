@@ -40,6 +40,7 @@ from .grid_basket_scalp_layered import GridBasketScalpLayered
 class GridBasketScalpStructure(GridBasketScalpLayered):
     key = "grid_basket_scalp_structure"
     name = "Grid Basket Scalp — Layered + Structure (HH/HL)"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 1.03->1.08 PF, 2/4 quarters)
     description = ("Layered Recovery, but a basket opens only when the MA trend AND "
                   "market structure agree — higher highs + higher lows for BUY, lower "
                   "highs + lower lows for SELL (fractal swing points, no repaint). "

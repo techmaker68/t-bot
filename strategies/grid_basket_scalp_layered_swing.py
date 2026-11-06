@@ -36,6 +36,7 @@ from .grid_basket_scalp_layered import GridBasketScalpLayered
 class GridBasketScalpLayeredSwing(GridBasketScalpLayered):
     key = "grid_basket_scalp_layered_swing"
     name = "Grid Basket Scalp — Layered + Swing Guard"
+    adx_min = 0   # ADX entry filter OFF (backtest: ADX HURT it, 0.95->0.89)
     description = ("Layered Recovery plus the SWING-ROOM guard: won't open a fade "
                   "basket at the adverse swing edge (no selling the low / buying the "
                   "high) — the fix for stuck baskets. Far fewer stuck baskets & bad "

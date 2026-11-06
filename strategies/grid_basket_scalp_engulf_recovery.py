@@ -40,6 +40,7 @@ from .grid_basket_scalp_layered import GridBasketScalpLayered
 class GridBasketScalpEngulfRecovery(GridBasketScalpLayered):
     key = "grid_basket_scalp_engulf_recovery"
     name = "Grid Basket Scalp — Engulf Recovery"
+    adx_min = 0   # ADX entry filter OFF (backtest: ADX HURT it, 0.91->0.84)
     description = ("Like Layered Recovery, but recovery legs are added only when a "
                    "confirming ENGULFING candle prints (bullish for a stuck long / "
                    "bearish for a stuck short) after the basket is underwater past a "

@@ -25,6 +25,7 @@ from .range_scalp_base import RangeScalpBase
 class GridRangeScalpMa(RangeScalpBase):
     key = "grid_range_scalp_ma"
     name = "Range Scalp — MA6 trend"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.92->0.96, less bleed)
     description = ("Auto-adjusting range band: scalps inside, closes on a break "
                   "(the stop) and re-ranges 50/50 at the breakout. TREND = MA6 "
                   "(price vs the 30-min MA, same as Plain Scalp / Layered): BUY "

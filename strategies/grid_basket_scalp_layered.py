@@ -47,6 +47,7 @@ from .base import Decision
 class GridBasketScalpLayered(EntryGuards, GridBasketScalp):
     key = "grid_basket_scalp_layered"
     name = "Grid Basket Scalp — Layered Recovery"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.90->0.92, less bleed)
     description = ("When a basket gets stuck at a big loss it is PARKED and a "
                   "separate same-direction recovery basket scalps small wins "
                   "(+$ target, reopen) while the parked one waits for price to "

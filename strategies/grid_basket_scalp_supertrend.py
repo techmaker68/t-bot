@@ -42,6 +42,7 @@ from .grid_basket_scalp import GridBasketScalp
 class GridBasketScalpSupertrend(GridBasketScalp):
     key = "grid_basket_scalp_supertrend"
     name = "Grid Basket Scalp — Supertrend Trend"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.90->0.95, less bleed)
     description = ("Basket scalper that opens only when Supertrend + EMA stack + RSI "
                   "all agree on direction (fewer, trend-aligned baskets), then scalps "
                   "the whole basket out at a small +$ target with a hard catastrophe "

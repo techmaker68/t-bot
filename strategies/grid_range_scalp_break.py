@@ -26,6 +26,7 @@ from .range_scalp_base import RangeScalpBase
 class GridRangeScalpBreak(RangeScalpBase):
     key = "grid_range_scalp_break"
     name = "Range Scalp — Breakout direction"
+    adx_min = 30   # ADX(14)>=30 entry filter (backtest 0.93->0.97, less bleed)
     description = ("Auto-adjusting range band: scalps inside, closes on a break "
                   "(the stop) and re-ranges 50/50 at the breakout. TREND = whichever "
                   "edge last broke (BUY on an up-break, SELL on a down-break). Rides "
