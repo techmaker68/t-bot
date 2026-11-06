@@ -26,9 +26,10 @@ GridBasketScalpMA210. The hybrid cadence + MACD filter live in base.Strategy.dec
 """
 
 from .grid_basket_scalp_ma210 import GridBasketScalpMA210
+from .grid_basket_scalp_hybrid import _HybridBurstMixin
 
 
-class GridBasketScalpMA210Hybrid(GridBasketScalpMA210):
+class GridBasketScalpMA210Hybrid(_HybridBurstMixin, GridBasketScalpMA210):
     key = "grid_basket_scalp_ma210_hybrid"
     name = "Grid Basket Scalp — MA210 Hybrid (bar-entry + 1s stop)"
     description = ("MA210 basket scalper in the hybrid cadence: entries only at "

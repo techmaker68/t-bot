@@ -179,6 +179,14 @@ BASKET_TRAIL_FLOOR = 2.4
 # ignores it. 6 = the default (lower it live from the dashboard if you want fewer).
 RANGE_BURST = 6
 
+# HYBRID BASKET leg count (grid_basket_scalp_hybrid + ..._ma210_hybrid only). How
+# many 0.01-lot legs a hybrid basket opens AT ONCE on entry (burst). The cap stays
+# at 6, so with BASKET_BURST=1 a basket opens ONE leg and TRICKLES up to 6 as the
+# trend continues (the config that backtested best: PF ~2.10/1.65). Higher opens
+# more at once and backtested WORSE (6-at-once = PF ~0.92/0.53, a loser). Dashboard-
+# editable (Config tab), applied live. Only the two hybrids read it; others ignore.
+BASKET_BURST = 1
+
 # RECENT-RANGE SCALP leg count (grid_recent_range_scalp only). How many 0.01-lot
 # legs each basket stacks (and caps at). 1 = single leg = the best/safe config
 # (backtests PF ~0.98-1.00 at 1 leg; MORE legs amplify the loss — burst 6 hit a
@@ -317,6 +325,8 @@ _EDITABLE = {
     "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
     # Range-scalp v2 leg count (how many 0.01 legs a basket bursts/caps at).
     "RANGE_BURST":            (int,   lambda v: 1 <= v <= 12,             False),
+    # Hybrid basket burst (how many legs a hybrid opens at once; cap stays 6).
+    "BASKET_BURST":           (int,   lambda v: 1 <= v <= 6,              False),
     # Recent-range scalp leg count (grid_recent_range_scalp only).
     "RECENT_RANGE_BURST":     (int,   lambda v: 1 <= v <= 12,             False),
     # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position

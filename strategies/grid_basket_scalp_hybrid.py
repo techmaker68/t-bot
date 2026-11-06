@@ -29,7 +29,33 @@ and MACD filter live in the shared base.Strategy.decide() gate.
 from .grid_basket_scalp import GridBasketScalp
 
 
-class GridBasketScalpHybrid(GridBasketScalp):
+class _HybridBurstMixin:
+    """burst_open (how many legs the engine opens AT ONCE on entry) tracks the live
+    config.BASKET_BURST knob so the dashboard can tune it without a code change.
+    max_trades stays at the inherited 6, so BASKET_BURST=1 opens one leg and lets the
+    basket TRICKLE up to 6 (the config that backtested best); a higher value opens
+    that many at once (backtested worse). A per-instance override (e.g. a backtest
+    setattr) wins over the config knob."""
+    _default_basket_burst = 1
+
+    @property
+    def burst_open(self):
+        ov = self.__dict__.get("_burst_open_override")
+        if ov is not None:
+            return ov
+        v = getattr(self.config, "BASKET_BURST", None)
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            v = None
+        return v if (v and v > 0) else int(self._default_basket_burst)
+
+    @burst_open.setter
+    def burst_open(self, value):
+        self.__dict__["_burst_open_override"] = None if value is None else int(value)
+
+
+class GridBasketScalpHybrid(_HybridBurstMixin, GridBasketScalp):
     key = "grid_basket_scalp_hybrid"
     name = "Grid Basket Scalp — Hybrid (bar-entry + 1s stop)"
     description = ("Plain basket scalper in the hybrid cadence: entries only at "

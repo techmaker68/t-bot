@@ -237,25 +237,29 @@ class Strategy:
         d = self.evaluate(ctx)
         if d is None or d.kind not in (Decision.OPEN, Decision.ADD):
             return d                       # exits / holds pass straight through
-        # --- HYBRID CADENCE: entries only on a new bar (never blocks exits) ------
-        if getattr(self, "entries_on_new_bar_only", False) and not new_bar:
-            return Decision.hold(f"waiting for {self.entry_bar_tf} bar")
+        # Check the trend FILTERS first, EVERY cycle, so the dashboard shows the
+        # REAL reason an entry is held — e.g. "ranging: ADX 14<30" while gold chops
+        # — instead of only the bar-timing wait. (Entries still fire only on a new
+        # bar; see the final gate below. Order: ADX -> MACD -> new-bar.)
         # --- ADX trend-strength gate --------------------------------------------
         thr = float(getattr(self, "adx_min", 0) or 0)
         if thr > 0 and getattr(self.config, "ADX_FILTER_ENABLED", True):
             a = self._adx_value(ctx)
             if a is None or a < thr:
                 shown = "n/a" if a is None else f"{a:.0f}"
-                return Decision.hold(f"ADX {shown}<{thr:g}")
+                return Decision.hold(f"ranging: ADX {shown}<{thr:g}")
         # --- MACD direction-agreement gate --------------------------------------
         if getattr(self, "macd_filter", False):
             h = self._macd_hist(ctx)
             if h is None:
                 return Decision.hold("MACD warmup")
             if d.direction == "BUY" and h <= 0:
-                return Decision.hold("MACD bearish")
+                return Decision.hold("MACD not bullish yet")
             if d.direction == "SELL" and h >= 0:
-                return Decision.hold("MACD bullish")
+                return Decision.hold("MACD not bearish yet")
+        # --- HYBRID CADENCE: filters pass -> enter only on a NEW bar -------------
+        if getattr(self, "entries_on_new_bar_only", False) and not new_bar:
+            return Decision.hold(f"trend OK — waiting for {self.entry_bar_tf} bar close")
         return d
 
     def _mark_entry_bar(self, ctx):

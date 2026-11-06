@@ -317,11 +317,13 @@ PAGE = """
         <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day reaches this (an open basket still finishes). Resets at 8am PKT. 0 = off.</small></label>
       <label>Daily loss limit ($) <input id="cfg_DAILY_LOSS_LIMIT" type="number" step="1" max="0">
         <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day falls to this (NEGATIVE, e.g. -100). Resets at 8am PKT. 0 = off.</small></label>
-      <label>Range-scalp legs (burst) <input id="cfg_RANGE_BURST" type="number" step="1" min="1" max="12">
+      <label data-cfgstrat="grid_range_scalp_break_v2 grid_range_scalp_ma_v2">Range-scalp legs (burst) <input id="cfg_RANGE_BURST" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">v2 Range Scalp only: how many 0.01 legs each basket stacks (and caps at). Fewer = smaller loss when the range breaks — with a $20 range, ~(range/2 × legs): 2 legs ≈ −$20, 6 ≈ −$60. Ignored by other strategies.</small></label>
-      <label>Trend Rider stop ($, negative) <input id="cfg_TREND_RIDER_STOP" type="number" step="0.5" max="-0.5">
+      <label data-cfgstrat="grid_basket_scalp_hybrid grid_basket_scalp_ma210_hybrid">Hybrid basket legs (burst) <input id="cfg_BASKET_BURST" type="number" step="1" min="1" max="6">
+        <small class="cfgdesc">Hybrid strategies only: how many 0.01 legs a basket opens AT ONCE on entry (the cap stays 6). 1 = open one leg and let the basket trickle up to 6 as the trend holds = the config that backtested best (PF ~2.10/1.65). Higher opens more at once and backtested WORSE (6-at-once ≈ PF 0.92/0.53). Ignored by other strategies.</small></label>
+      <label data-cfgstrat="trend_rider">Trend Rider stop ($, negative) <input id="cfg_TREND_RIDER_STOP" type="number" step="0.5" max="-0.5">
         <small class="cfgdesc">Trend Rider only: the bounded floating-$ loss at which the single position is cut (NEGATIVE, e.g. −5). The winner is left uncapped (rides to the trend flip) — only the loss is capped here. −5 = default (−2 to −8 all backtest PF ≈ 1.1). Ignored by other strategies.</small></label>
-      <label>Recent-range scalp legs (burst) <input id="cfg_RECENT_RANGE_BURST" type="number" step="1" min="1" max="12">
+      <label data-cfgstrat="grid_recent_range_scalp">Recent-range scalp legs (burst) <input id="cfg_RECENT_RANGE_BURST" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">Recent-Range Scalp only: how many 0.01 legs each basket stacks (and caps at). 1 = single leg = best/safe (backtest PF ~0.98–1.00). MORE legs amplify the loss — a break closes all legs together (burst 6 hit a −$1022 basket). Ignored by other strategies.</small></label>
       <label>ADX trend filter <select id="cfg_ADX_FILTER_ENABLED" onchange="showStratDesc()"><option value="true">ON</option><option value="false">OFF</option></select>
         <small class="cfgdesc">Fleet-wide ON/OFF for the ADX(14)≥30 entry filter. ON = the strategies tagged with an ADX badge below only OPEN/ADD while the market is trending (ADX above the threshold); exits never blocked. OFF = raw entries on every strategy. Which strategies carry the filter is shown per-strategy in the box above. Backtest-chosen; the &gt;1 PFs are unvalidated until tick-replay.</small></label>
@@ -612,7 +614,7 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
@@ -642,6 +644,13 @@ function showStratDesc(){
   }
   document.getElementById('cfgStratDesc').innerHTML =
     info ? '<b>'+esc(info.name)+'</b>'+badge+' — '+esc(info.description) : 'Select a strategy to see what it does.';
+  // Strategy-scoped knobs: a field tagged data-cfgstrat="k1 k2" shows ONLY when one
+  // of those strategies is selected (it is ignored by every other strategy). Fields
+  // with no data-cfgstrat are global and always shown.
+  document.querySelectorAll('[data-cfgstrat]').forEach(el=>{
+    const keys=(el.getAttribute('data-cfgstrat')||'').split(' ').filter(Boolean);
+    el.style.display = keys.includes(sel.value) ? '' : 'none';
+  });
 }
 async function loadConfig(){
   let d; try{ d=await (await fetch('/api/config')).json(); }catch(e){ return; }
