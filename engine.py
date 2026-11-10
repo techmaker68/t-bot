@@ -398,6 +398,18 @@ class TradingEngine:
                 self.strategy.basket_stop = self._stop_dollar
             else:                                  # price | off -> no $ stop
                 self.strategy.basket_stop = -1e15
+        # Universal profit-target override: config.BASKET_PROFIT_TARGET (>0) forces the
+        # basket target for ANY strategy; 0 restores the strategy's own class default.
+        # Pushed each cycle (like the stop above) so evaluate() uses it immediately.
+        pt = getattr(config, "BASKET_PROFIT_TARGET", 0) or 0
+        try:
+            pt = float(pt)
+        except (TypeError, ValueError):
+            pt = 0.0
+        base_t = getattr(type(self.strategy), "profit_target", None)
+        tgt = pt if pt > 0 else base_t
+        if tgt is not None:
+            self.strategy.profit_target = tgt
 
     def _price_stop_hit(self, basket_dir, tick, positions):
         """True when mode == price and the market has reached the configured level
@@ -818,7 +830,17 @@ class TradingEngine:
             # several same-direction legs in THIS one cycle, so they appear at
             # once (video-style basket) instead of one per loop. Best-effort:
             # stop if a leg fails. Strategies without burst_open are unaffected.
-            burst = int(getattr(self.strategy, "burst_open", 0) or 0)
+            # Universal override: config.BASKET_BURST (>0) forces the leg count for
+            # ANY strategy, capped at its max_trades; 0 = the strategy's own default.
+            bb = int(getattr(config, "BASKET_BURST", 0) or 0)
+            if bb > 0:
+                try:
+                    maxt = int(self.strategy._p("max_trades", "MAX_TRADES"))
+                except Exception:
+                    maxt = bb
+                burst = min(bb, maxt)
+            else:
+                burst = int(getattr(self.strategy, "burst_open", 0) or 0)
             for i in range(max(0, burst - 1)):
                 if not self._open(symbol, decision.direction,
                                   f"burst leg #{i + 2}", decision.lot):

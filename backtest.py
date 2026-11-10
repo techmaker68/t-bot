@@ -307,6 +307,19 @@ def simulate(strategy, bars, contract, spread, commission, symbol, warmup,
     broker = _Broker(contract, spread, commission)
     strategy.log = lambda _m: None      # strategies never log during a backtest
 
+    # Universal dashboard overrides (0 = each strategy's own default), same as live.
+    _pt = float(getattr(config, "BASKET_PROFIT_TARGET", 0) or 0)
+    _base_t = getattr(type(strategy), "profit_target", None)
+    _tgt = _pt if _pt > 0 else _base_t
+    if _tgt is not None:
+        strategy.profit_target = _tgt
+    _bb = int(getattr(config, "BASKET_BURST", 0) or 0)
+    try:
+        _maxt = int(strategy._p("max_trades", "MAX_TRADES"))
+    except Exception:
+        _maxt = 1
+    _burst = min(_bb, _maxt) if _bb > 0 else 1   # >0 opens that many at once; 0 = 1/cycle
+
     trades = []
     prev_mid = None
     r_realized = 0.0
@@ -345,8 +358,9 @@ def simulate(strategy, bars, contract, spread, commission, symbol, warmup,
         k = d.kind
 
         if k == Decision.OPEN and not positions:
-            broker.open(d.direction, d.lot or config.LOT)
-            r_opened, r_core, r_hedged = 1, d.direction, False
+            for _ in range(_burst):            # burst-open N legs at once (override), else 1
+                broker.open(d.direction, d.lot or config.LOT)
+            r_opened, r_core, r_hedged = _burst, d.direction, False
             r_start, r_realized, last_action = b["time"], 0.0, mid
         elif k == Decision.ADD and positions:
             broker.open(d.direction, d.lot or config.LOT)

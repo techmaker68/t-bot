@@ -75,9 +75,27 @@ def get_strategy(key, config):
     return cls(config)
 
 
+def _intrinsic_burst(c):
+    """A strategy's OWN default burst legs, ignoring the BASKET_BURST override.
+    Reads the class attr statically so a hybrid's burst_open property isn't invoked
+    (which would read the live override); falls back to its _default_basket_burst."""
+    import inspect
+    raw = inspect.getattr_static(c, "burst_open", None)
+    if isinstance(raw, property):
+        return int(getattr(c, "_default_basket_burst", 1))
+    return int(raw) if isinstance(raw, (int, float)) else None
+
+
 def list_strategies():
     """Metadata for all strategies (for the dashboard), incl. the shared entry
-    filters each one applies (e.g. 'ADX(14)≥30 on M5') so the UI can show them."""
-    return [{"key": c.key, "name": c.name, "description": c.description,
-             "filters": c.active_filters()}
-            for c in _STRATEGY_CLASSES.values()]
+    filters each one applies (e.g. 'ADX(14)≥30 on M5') and each strategy's OWN
+    default basket burst / profit target so the UI can pre-fill the universal
+    override fields with the value that is actually in effect."""
+    out = []
+    for c in _STRATEGY_CLASSES.values():
+        t = getattr(c, "profit_target", None)
+        out.append({"key": c.key, "name": c.name, "description": c.description,
+                    "filters": c.active_filters(),
+                    "def_burst": _intrinsic_burst(c),
+                    "def_target": (float(t) if isinstance(t, (int, float)) else None)})
+    return out

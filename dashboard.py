@@ -200,6 +200,7 @@ PAGE = """
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
+    <div class="kv" style="align-items:flex-start"><span title="Shared entry filters gating NEW entries for the running strategy right now. A blue chip is ON; a struck-through grey chip is configured but currently OFF (e.g. the ADX filter switch is off fleet-wide).">Active filters</span><b id="activeFilters" class="m" style="text-align:right">—</b></div>
     <div class="kv" id="regimerow" style="display:none"><span title="Regime Router: the detected market condition and the sub-strategy it handed this basket to">Regime → strategy</span><b id="rv_regime" class="m">—</b></div>
     <div class="kv"><span title="realized P&L since the PKT reset; at the target/limit the instance stops opening NEW baskets (an open one finishes) until the reset">Daily P&amp;L</span><b id="daily" class="m">—</b></div>
     <div id="recovbox" style="display:none;border-top:1px solid var(--line);margin-top:8px;padding-top:8px">
@@ -319,8 +320,10 @@ PAGE = """
         <small class="cfgdesc">Stop opening NEW baskets once realized P&amp;L for the day falls to this (NEGATIVE, e.g. -100). Resets at 8am PKT. 0 = off.</small></label>
       <label data-cfgstrat="grid_range_scalp_break_v2 grid_range_scalp_ma_v2">Range-scalp legs (burst) <input id="cfg_RANGE_BURST" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">v2 Range Scalp only: how many 0.01 legs each basket stacks (and caps at). Fewer = smaller loss when the range breaks — with a $20 range, ~(range/2 × legs): 2 legs ≈ −$20, 6 ≈ −$60. Ignored by other strategies.</small></label>
-      <label data-cfgstrat="grid_basket_scalp_hybrid grid_basket_scalp_ma210_hybrid">Hybrid basket legs (burst) <input id="cfg_BASKET_BURST" type="number" step="1" min="1" max="6">
-        <small class="cfgdesc">Hybrid strategies only: how many 0.01 legs a basket opens AT ONCE on entry (the cap stays 6). 1 = open one leg and let the basket trickle up to 6 as the trend holds = the config that backtested best (PF ~2.10/1.65). Higher opens more at once and backtested WORSE (6-at-once ≈ PF 0.92/0.53). Ignored by other strategies.</small></label>
+      <label>Basket burst legs <input id="cfg_BASKET_BURST" type="number" step="1" min="0" max="10">
+        <small class="cfgdesc">How many 0.01 legs a basket opens AT ONCE on entry, for ALL strategies (capped at the strategy's max_trades). <b>0 = each strategy's own default</b> (e.g. Grid Basket Scalp = 6, the hybrids = 1 trickle). 1–10 forces that many legs for whatever strategy is running. Applied live at basket open. Note: for the hybrids, 1 = trickle up to 6 (backtested best, PF ~2.10/1.65); opening more at once backtested WORSE.</small></label>
+      <label>Basket profit target ($) <input id="cfg_BASKET_PROFIT_TARGET" type="number" step="0.5" min="0">
+        <small class="cfgdesc">Combined $ profit at which the WHOLE basket closes, for ALL strategies. <b>0 = each strategy's own default</b> (e.g. Grid Basket Scalp = $2). Any value &gt; 0 forces that target for whatever strategy is running. Applied live each cycle.</small></label>
       <label data-cfgstrat="trend_rider">Trend Rider stop ($, negative) <input id="cfg_TREND_RIDER_STOP" type="number" step="0.5" max="-0.5">
         <small class="cfgdesc">Trend Rider only: the bounded floating-$ loss at which the single position is cut (NEGATIVE, e.g. −5). The winner is left uncapped (rides to the trend flip) — only the loss is capped here. −5 = default (−2 to −8 all backtest PF ≈ 1.1). Ignored by other strategies.</small></label>
       <label data-cfgstrat="grid_recent_range_scalp">Recent-range scalp legs (burst) <input id="cfg_RECENT_RANGE_BURST" type="number" step="1" min="1" max="12">
@@ -614,7 +617,7 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
@@ -626,7 +629,8 @@ function toggleConfig(){
   p.classList.toggle('open');
   if(p.classList.contains('open')){ loadConfig(); p.scrollIntoView({behavior:'smooth'}); }
 }
-let STRAT_INFO={};   // key -> {name, description}
+let STRAT_INFO={};   // key -> {name, description, def_burst, def_target}
+let CUR_SETTINGS={};  // last-loaded editable settings (key -> {value, needs_restart})
 function esc(x){ return (x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 function showStratDesc(){
   const sel=document.getElementById('cfg_STRATEGY');
@@ -651,22 +655,32 @@ function showStratDesc(){
     const keys=(el.getAttribute('data-cfgstrat')||'').split(' ').filter(Boolean);
     el.style.display = keys.includes(sel.value) ? '' : 'none';
   });
+  // Pre-fill the universal override fields with the EFFECTIVE value for this strategy:
+  // the override if one is set (>0), else the strategy's OWN default — so you always
+  // see what is actually in effect (e.g. $2 for Grid Basket Scalp), not the raw 0.
+  const d2=STRAT_INFO[sel.value]||{};
+  const be=document.getElementById('cfg_BASKET_BURST');
+  if(be){ const ov=CUR_SETTINGS.BASKET_BURST, hasOv=ov&&Number(ov.value)>0;
+    be.value = hasOv ? Number(ov.value) : (d2.def_burst!=null ? d2.def_burst : 0); }
+  const te=document.getElementById('cfg_BASKET_PROFIT_TARGET');
+  if(te){ const ov=CUR_SETTINGS.BASKET_PROFIT_TARGET, hasOv=ov&&Number(ov.value)>0;
+    te.value = hasOv ? Number(ov.value) : (d2.def_target!=null ? d2.def_target : 0); }
 }
 async function loadConfig(){
   let d; try{ d=await (await fetch('/api/config')).json(); }catch(e){ return; }
   STRAT_INFO={}; STRAT_FILTERS={};
-  (d.strategies||[]).forEach(s=>{ STRAT_INFO[s.key]={name:s.name,description:s.description}; STRAT_FILTERS[s.key]=s.filters||[]; });
+  (d.strategies||[]).forEach(s=>{ STRAT_INFO[s.key]={name:s.name,description:s.description,def_burst:s.def_burst,def_target:s.def_target}; STRAT_FILTERS[s.key]=s.filters||[]; });
   const sel=document.getElementById('cfg_STRATEGY');
   sel.innerHTML=(d.strategies||[]).map(s=>{
     const tag=(s.filters&&s.filters.length)?'  ·  '+s.filters.join(', '):'';
     return '<option value="'+s.key+'">'+esc(s.name+tag)+'</option>';
   }).join('');
-  const s=d.settings||{};
+  const s=d.settings||{}; CUR_SETTINGS=s;
   for(const k of CFG_KEYS){
     const el=document.getElementById('cfg_'+k); if(!el||!s[k]) continue;
     el.value = CFG_BOOL.includes(k) ? (s[k].value?'true':'false') : s[k].value;
   }
-  showStratDesc();   // reflect the current strategy
+  showStratDesc();   // reflect the current strategy (also pre-fills effective burst/target)
   updateCfgHints();  // make the candle→time hints match the loaded timeframe
   toggleTrail();     // show/hide the trail sub-fields to match the switch
 }
@@ -676,6 +690,13 @@ async function saveConfig(){
     const el=document.getElementById('cfg_'+k); if(!el) continue;
     body[k] = CFG_BOOL.includes(k) ? (el.value==='true') : el.value;
   }
+  // The two universal override fields are pre-filled with the EFFECTIVE value. If the
+  // user leaves one at the selected strategy's OWN default, store 0 (= "use the
+  // strategy default") instead of pinning that number as a global override. A blank
+  // also means "use default". Any other value becomes the override.
+  const _sd=STRAT_INFO[(document.getElementById('cfg_STRATEGY')||{}).value]||{};
+  if(body.BASKET_BURST===''||(_sd.def_burst!=null&&Number(body.BASKET_BURST)===Number(_sd.def_burst))) body.BASKET_BURST='0';
+  if(body.BASKET_PROFIT_TARGET===''||(_sd.def_target!=null&&Number(body.BASKET_PROFIT_TARGET)===Number(_sd.def_target))) body.BASKET_PROFIT_TARGET='0';
   const msg=document.getElementById('cfgmsg'); msg.style.color='var(--muted)'; msg.textContent='saving…';
   let j; try{ j=await (await fetch('/api/config',{method:'POST',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(); }
@@ -864,6 +885,19 @@ async function refresh(){
   document.getElementById('side').textContent =
      (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
   document.getElementById('action').textContent = st.last_action || 'idle';
+  // Active filters: which shared entry filters are gating new entries right now.
+  (function(){
+    const fe=document.getElementById('activeFilters'); if(!fe) return;
+    const rows = st.active_filters || [];
+    if(!rows.length){ fe.innerHTML='<span style="opacity:.6">none</span>'; return; }
+    fe.innerHTML = rows.map(function(r){
+      const col = r.on ? 'var(--blue)' : 'var(--muted,#888)';
+      const dec = r.on ? '' : 'opacity:.6;text-decoration:line-through';
+      return '<span style="display:inline-block;margin:2px 0 2px 4px;padding:1px 8px;'
+        +'border:1px solid '+col+';color:'+col+';border-radius:999px;font-size:11px;'+dec+'">'
+        +esc(r.t)+'</span>';
+    }).join('');
+  })();
   // Daily P&L gate: realized since PKT reset, vs the target / loss limit.
   (function(){
     const de = document.getElementById('daily');
@@ -1105,6 +1139,24 @@ def index():
     return render_template_string(PAGE)
 
 
+def _live_filter_rows(strat):
+    """Entry filters for this strategy with their CURRENT on/off state, for the
+    dashboard's 'Active filters' row. ADX honors the live ADX_FILTER_ENABLED switch
+    (it can be turned off fleet-wide even when the strategy configures it)."""
+    cls = type(strat)
+    rows = []
+    if getattr(cls, "entries_on_new_bar_only", False):
+        rows.append({"t": f"Entries on {cls.entry_bar_tf} bar close", "on": True})
+    thr = getattr(cls, "adx_min", 0) or 0
+    if thr and thr > 0:
+        rows.append({"t": f"ADX({int(cls.adx_period)})≥{thr:g} on {cls.adx_tf}",
+                     "on": bool(getattr(config, "ADX_FILTER_ENABLED", True))})
+    if getattr(cls, "macd_filter", False):
+        rows.append({"t": f"MACD({int(cls.macd_fast)},{int(cls.macd_slow)},"
+                          f"{int(cls.macd_signal)}) on {cls.macd_tf}", "on": True})
+    return rows
+
+
 @app.route("/api/status")
 def api_status():
     if _engine is not None:
@@ -1129,6 +1181,11 @@ def api_status():
             "TRAIL_GIVEBACK": _eff.get("TRAIL_GIVEBACK", config.TRAIL_GIVEBACK),
             "TIMEFRAME": config.TIMEFRAME, "SYMBOL": config.SYMBOL,
             "LOOP_SECONDS": config.LOOP_SECONDS}}
+    try:
+        st["active_filters"] = _live_filter_rows(
+            strategies.get_strategy(config.STRATEGY, config))
+    except Exception:
+        st.setdefault("active_filters", [])
     return jsonify({"status": st, "logs": list(LOGS)})
 
 

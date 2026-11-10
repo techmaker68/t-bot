@@ -101,6 +101,12 @@ GRID_STEP = 50.0
 # When (sum of all open trades' profit) >= this, the bot closes everything.
 PROFIT_TARGET = 1.0
 
+# UNIVERSAL basket profit-target override (ACCOUNT dollars), dashboard-editable and
+# applied live to EVERY strategy. 0 = each strategy keeps its own profit_target
+# default; any value > 0 forces that target for whatever strategy is running. The
+# engine pushes it onto the active strategy each cycle (like the basket stop).
+BASKET_PROFIT_TARGET = 0.0
+
 # Hard stop for the WHOLE basket combined, in ACCOUNT dollars (negative number).
 # When combined P&L <= this, the bot closes everything to cap the loss.
 BASKET_STOP = -10.0
@@ -181,11 +187,12 @@ RANGE_BURST = 6
 
 # HYBRID BASKET leg count (grid_basket_scalp_hybrid + ..._ma210_hybrid only). How
 # many 0.01-lot legs a hybrid basket opens AT ONCE on entry (burst). The cap stays
-# at 6, so with BASKET_BURST=1 a basket opens ONE leg and TRICKLES up to 6 as the
-# trend continues (the config that backtested best: PF ~2.10/1.65). Higher opens
-# more at once and backtested WORSE (6-at-once = PF ~0.92/0.53, a loser). Dashboard-
-# editable (Config tab), applied live. Only the two hybrids read it; others ignore.
-BASKET_BURST = 1
+# UNIVERSAL basket burst-legs override: how many legs the engine opens AT ONCE on a
+# basket OPEN, for EVERY strategy. 0 = each strategy keeps its own burst_open default
+# (e.g. Grid Basket Scalp = 6, the hybrids = 1 trickle). Any value 1..10 forces that
+# many legs for whatever strategy is running (capped at the strategy's max_trades).
+# Dashboard-editable (Config tab), applied live at basket open.
+BASKET_BURST = 0
 
 # RECENT-RANGE SCALP leg count (grid_recent_range_scalp only). How many 0.01-lot
 # legs each basket stacks (and caps at). 1 = single leg = the best/safe config
@@ -325,8 +332,11 @@ _EDITABLE = {
     "DAILY_LOSS_LIMIT":       (float, lambda v: v <= 0,                   False),
     # Range-scalp v2 leg count (how many 0.01 legs a basket bursts/caps at).
     "RANGE_BURST":            (int,   lambda v: 1 <= v <= 12,             False),
-    # Hybrid basket burst (how many legs a hybrid opens at once; cap stays 6).
-    "BASKET_BURST":           (int,   lambda v: 1 <= v <= 6,              False),
+    # Universal basket burst (legs opened AT ONCE on entry) for ALL strategies.
+    # 0 = each strategy's own default; 1..10 = force that many (capped at max_trades).
+    "BASKET_BURST":           (int,   lambda v: 0 <= v <= 10,             False),
+    # Universal basket profit target ($) for ALL strategies. 0 = strategy default.
+    "BASKET_PROFIT_TARGET":   (float, lambda v: 0 <= v <= 1000,          False),
     # Recent-range scalp leg count (grid_recent_range_scalp only).
     "RECENT_RANGE_BURST":     (int,   lambda v: 1 <= v <= 12,             False),
     # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position
