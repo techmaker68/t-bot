@@ -54,6 +54,32 @@ _engine = None                    # current TradingEngine instance
 _thread = None                    # thread running the engine loop
 _lock = threading.Lock()
 
+# Staged manual-control values set while the engine is STOPPED, applied to the engine
+# when it next starts (so you can configure trend / price range / basket stop / kill /
+# pause first, then press START). When the engine is running the controls act on it
+# live AND update this so a restart keeps them. Order-now (buy/sell/close) is not here
+# — those place live orders and need a running engine.
+_pending = {}                     # keys: trend_override, range, basket_stop, kill_price, paused
+
+
+def _apply_pending(eng):
+    """Apply any staged manual-control values to a freshly-created engine (called on
+    START, before the engine thread runs, so the first cycle already respects them)."""
+    p = _pending
+    try:
+        if "trend_override" in p:
+            eng.set_trend_override(p["trend_override"])
+        if "range" in p:
+            eng.set_price_range(p["range"][0], p["range"][1])
+        if "basket_stop" in p:
+            eng.set_basket_stop(p["basket_stop"]["mode"], p["basket_stop"].get("value"))
+        if "kill_price" in p:
+            eng.set_kill_price(p["kill_price"])
+        if "paused" in p:
+            eng.set_paused(bool(p["paused"]))
+    except Exception as e:
+        _log_sink(f"[UI] applying staged controls failed: {e!r}")
+
 
 def _log_sink(line):
     LOGS.append(line)
@@ -149,6 +175,7 @@ PAGE = """
          border:1px solid var(--line); background:#21262d; color:var(--txt);
          font-family:inherit; }
   #manual.disabled{ opacity:.45; pointer-events:none; }
+  .mrow.disabled{ opacity:.45; pointer-events:none; }
   .bsopt{ display:inline-flex; align-items:center; gap:5px; cursor:pointer;
           padding:4px 10px; border:1px solid var(--line); border-radius:7px;
           font-size:12px; font-weight:600; }
@@ -263,7 +290,7 @@ PAGE = """
       <button class="fbtn" onclick="clearRange()">Clear (auto)</button>
       <span id="rangecur" class="m" style="margin-left:6px"></span>
     </div>
-    <div class="mrow">
+    <div class="mrow" id="orderrow">
       <span class="mlabel">Order now</span>
       <button class="fbtn" id="mbuy"  style="border-color:var(--green);color:var(--green)" onclick="manualOrder('buy')">▲ BUY</button>
       <button class="fbtn" id="msell" style="border-color:var(--red);color:var(--red)" onclick="manualOrder('sell')">▼ SELL</button>
@@ -531,8 +558,28 @@ document.addEventListener('focusin',  e=>{ if(e.target.id==='killpx') killFocuse
 document.addEventListener('focusout', e=>{ if(e.target.id==='killpx') killFocused=false; });
 function updateManual(st){
   const running = !!st.running;
-  document.getElementById('manual').className = 'panel' + (running?'':' disabled');
-  document.getElementById('mstate').textContent = running ? '' : '(start the engine to use)';
+  // While STOPPED, reflect the STAGED values on the controls (they apply on START).
+  if(!running && st.pending){
+    const pg = st.pending;
+    st.trend_override = pg.trend_override;
+    st.price_range = pg.price_range;
+    st.paused = pg.paused;
+    st.kill_price = pg.kill_price;
+    if(pg.basket_stop){
+      st.basket_stop_mode = pg.basket_stop.mode;
+      const v = pg.basket_stop.value;
+      if(v!=='' && v!=null){
+        if(pg.basket_stop.mode==='price') st.basket_stop_price = Number(v);
+        else st.basket_stop = Number(v);
+      }
+    }
+  }
+  // Config controls (trend / price range / basket stop / kill) stay usable while STOPPED
+  // and are staged, applying on START. Only "Order now" (live buy/sell/close) needs the
+  // running engine, so disable just that row when stopped.
+  document.getElementById('manual').className = 'panel';
+  document.getElementById('orderrow').className = 'mrow' + (running ? '' : ' disabled');
+  document.getElementById('mstate').textContent = running ? '' : '(set these now — they apply when you START; live orders need the engine running)';
   const ov = st.trend_override || null;   // null = auto
   document.getElementById('tr-auto').className = 'fbtn' + (ov===null?' active':'');
   document.getElementById('tr-buy').className  = 'fbtn' + (ov==='BUY'?' active':'');
@@ -1186,6 +1233,18 @@ def api_status():
             strategies.get_strategy(config.STRATEGY, config))
     except Exception:
         st.setdefault("active_filters", [])
+    # Staged manual-control values (set while stopped, apply on START) so the UI can
+    # reflect them before the engine is running.
+    if not st.get("running"):
+        p = _pending
+        rng = p.get("range")
+        st["pending"] = {
+            "trend_override": p.get("trend_override"),
+            "price_range": (list(rng) if rng and rng[0] is not None else None),
+            "basket_stop": p.get("basket_stop"),
+            "kill_price": p.get("kill_price"),
+            "paused": bool(p.get("paused", False)),
+        }
     return jsonify({"status": st, "logs": list(LOGS)})
 
 
@@ -1407,6 +1466,7 @@ def api_start():
         if _is_running():
             return jsonify({"ok": False, "msg": "already running"})
         _engine = TradingEngine(log_fn=_log_sink)
+        _apply_pending(_engine)                    # apply controls staged while stopped
         _thread = threading.Thread(target=_engine.run, daemon=True)
         _thread.start()
     return jsonify({"ok": True})
@@ -1430,44 +1490,50 @@ def _need_engine():
 
 @app.route("/api/trend/<mode>", methods=["POST"])
 def api_trend(mode):
-    """Manual trend override: auto | buy | sell."""
+    """Manual trend override: auto | buy | sell. Staged when stopped, applied on START."""
+    value = {"buy": "BUY", "sell": "SELL"}.get(mode.lower())  # else -> auto
     with _lock:
+        _pending["trend_override"] = value
         eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
-        value = {"buy": "BUY", "sell": "SELL"}.get(mode.lower())  # else -> auto
-        eng.set_trend_override(value)
-        _log_sink(f"[UI] Manual trend set to {value or 'AUTO'}.")
-    return jsonify({"ok": True})
+        if eng is not None:
+            eng.set_trend_override(value)
+            _log_sink(f"[UI] Manual trend set to {value or 'AUTO'}.")
+        else:
+            _log_sink(f"[UI] Trend staged to {value or 'AUTO'} — applies on START.")
+    return jsonify({"ok": True, "pending": eng is None, "trend_override": value})
 
 
 @app.route("/api/range", methods=["POST"])
 def api_range():
     """Set the manual entry price band. low/high from form or query."""
     with _lock:
-        eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
         try:
             low = float(request.values["low"])
             high = float(request.values["high"])
         except (KeyError, ValueError, TypeError):
             return jsonify({"ok": False, "msg": "invalid range"})
-        eng.set_price_range(low, high)
-        _log_sink(f"[UI] Manual price range set to {min(low,high)}-{max(low,high)}.")
-    return jsonify({"ok": True})
+        _pending["range"] = (low, high)
+        eng = _need_engine()
+        if eng is not None:
+            eng.set_price_range(low, high)
+            _log_sink(f"[UI] Manual price range set to {min(low,high)}-{max(low,high)}.")
+        else:
+            _log_sink(f"[UI] Price range staged to {min(low,high)}-{max(low,high)} — applies on START.")
+    return jsonify({"ok": True, "pending": eng is None})
 
 
 @app.route("/api/range/clear", methods=["POST"])
 def api_range_clear():
     """Clear the price band back to auto."""
     with _lock:
+        _pending["range"] = (None, None)
         eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
-        eng.set_price_range(None, None)
-        _log_sink("[UI] Manual price range cleared (auto).")
-    return jsonify({"ok": True})
+        if eng is not None:
+            eng.set_price_range(None, None)
+            _log_sink("[UI] Manual price range cleared (auto).")
+        else:
+            _log_sink("[UI] Price range staged to AUTO — applies on START.")
+    return jsonify({"ok": True, "pending": eng is None})
 
 
 @app.route("/api/pause/<mode>", methods=["POST"])
@@ -1476,17 +1542,18 @@ def api_pause(mode):
     engine keeps managing and closing any OPEN basket (target/stop still fire) but
     opens no new basket or grid leg."""
     with _lock:
-        eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
         m = mode.lower()
-        if m == "toggle":
-            new = not eng._read_paused()
+        eng = _need_engine()
+        if eng is not None:
+            new = (not eng._read_paused()) if m == "toggle" else (m == "on")
+            eng.set_paused(new)
+            _log_sink(f"[UI] {'PAUSED — no new orders' if new else 'RESUMED — opening new orders'}.")
         else:
-            new = (m == "on")
-        eng.set_paused(new)
-        _log_sink(f"[UI] {'PAUSED — no new orders' if new else 'RESUMED — opening new orders'}.")
-    return jsonify({"ok": True, "paused": new})
+            cur = bool(_pending.get("paused", False))
+            new = (not cur) if m == "toggle" else (m == "on")
+            _log_sink(f"[UI] Start {'PAUSED' if new else 'ACTIVE'} staged — applies on START.")
+        _pending["paused"] = new
+    return jsonify({"ok": True, "paused": new, "pending": eng is None})
 
 
 @app.route("/api/basket_stop", methods=["POST"])
@@ -1495,13 +1562,17 @@ def api_basket_stop():
       mode  = default | dollar | price | off   (default: dollar if a value is given)
       value = the $ amount (dollar mode) or the price level (price mode)."""
     with _lock:
-        eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
         mode = (request.values.get("mode", "") or "").strip().lower()
         value = request.values.get("value", "")
         if not mode:
             mode = "dollar" if value not in ("", None) else "default"
+        _pending["basket_stop"] = {"mode": mode, "value": value}
+        eng = _need_engine()
+        if eng is None:
+            _log_sink(f"[UI] Basket stop staged ({mode}"
+                      f"{' ' + str(value) if value not in ('', None) else ''}) — applies on START.")
+            return jsonify({"ok": True, "pending": True, "basket_stop_mode": mode,
+                            "basket_stop": value, "basket_stop_price": value})
         eng.set_basket_stop(mode, value)
         st = eng._stop_status()
         m = st["basket_stop_mode"]
@@ -1545,10 +1616,13 @@ def api_kill_price():
     """Arm the PRICE kill switch: when the market reaches `price`, STOP the whole
     engine (close everything, no reopen). Side (rise/fall) is auto-detected."""
     with _lock:
+        price = request.values.get("price")
+        _pending["kill_price"] = price
         eng = _need_engine()
         if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
-        eng.set_kill_price(request.values.get("price"))
+            _log_sink(f"[UI] Kill price staged @ {price} — applies on START.")
+            return jsonify({"ok": True, "pending": True})
+        eng.set_kill_price(price)
         kp = eng.status.get("kill_price")
         if kp is not None:
             _log_sink(f"[UI] KILL SWITCH armed @ {kp} "
@@ -1562,12 +1636,14 @@ def api_kill_price():
 def api_kill_price_clear():
     """Disarm the price kill switch."""
     with _lock:
+        _pending["kill_price"] = None
         eng = _need_engine()
-        if eng is None:
-            return jsonify({"ok": False, "msg": "engine not running"})
-        eng.set_kill_price(None)
-        _log_sink("[UI] Kill switch disarmed.")
-    return jsonify({"ok": True})
+        if eng is not None:
+            eng.set_kill_price(None)
+            _log_sink("[UI] Kill switch disarmed.")
+        else:
+            _log_sink("[UI] Kill price staged OFF — applies on START.")
+    return jsonify({"ok": True, "pending": eng is None})
 
 
 @app.route("/api/strategy", methods=["POST"])
