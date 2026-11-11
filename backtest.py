@@ -363,11 +363,14 @@ def simulate(strategy, bars, contract, spread, commission, symbol, warmup,
             r_opened, r_core, r_hedged = _burst, d.direction, False
             r_start, r_realized, last_action = b["time"], 0.0, mid
         elif k == Decision.ADD and positions:
-            broker.open(d.direction, d.lot or config.LOT)
-            r_opened += 1
-            if r_core and d.direction != r_core:
-                r_hedged = True
-            last_action = mid
+            if _bb > 0 and len(positions) >= _bb:
+                pass                           # universal leg cap: no trickle beyond _bb
+            else:
+                broker.open(d.direction, d.lot or config.LOT)
+                r_opened += 1
+                if r_core and d.direction != r_core:
+                    r_hedged = True
+                last_action = mid
         elif k == Decision.CLOSE_ONE:
             tks = getattr(d, "tickets", None) or ([d.ticket] if d.ticket is not None else [])
             for tk in tks:

@@ -847,6 +847,13 @@ class TradingEngine:
                     break
                 self._round_opened += 1
         elif decision.kind == Decision.ADD:
+            # Universal override: config.BASKET_BURST (>0) caps the WHOLE basket at that
+            # many legs for ANY strategy — the opening burst fills it and NO trickle-adds
+            # grow it beyond that. 0 = the strategy's own cap (max_trades) is used.
+            bb = int(getattr(config, "BASKET_BURST", 0) or 0)
+            if bb > 0 and len(positions) >= bb:
+                self.status["last_action"] = f"basket at {bb}-leg cap"
+                return
             # a trade opposite the core = a hedge -> mark the round as hedged
             is_hedge = (self._round_core_dir is not None
                         and decision.direction != self._round_core_dir)
@@ -863,7 +870,10 @@ class TradingEngine:
             # sub-basket), so they appear together instead of one per loop. This
             # also avoids the per-loop count race that can over-fill. Best-effort.
             burst = int(getattr(decision, "burst", 0) or 0)
-            for i in range(max(0, burst - 1)):
+            extra = max(0, burst - 1)
+            if bb > 0:                                   # honor the universal leg cap
+                extra = max(0, min(extra, bb - len(positions) - 1))
+            for i in range(extra):
                 if not self._open(symbol, decision.direction,
                                   f"burst add #{len(positions)+2+i}", decision.lot):
                     break
