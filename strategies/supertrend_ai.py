@@ -22,6 +22,7 @@ selectable tool; demo only, fixed 0.01 lot.
 """
 
 from .grid_basket_scalp import GridBasketScalp
+from .base import Decision
 
 
 def _pctl_linear(sorted_vals, p):
@@ -63,7 +64,9 @@ class _STAI:
         self.prev_close = None
         self.atr = None
         self._trs = []
+        self.den = None                     # ta.ema(|close-close[1]|, perf_alpha) -> strength denom
         self.os = None                      # last adaptive direction (1/0) or None
+        self.strength = None                # LuxAlgo signal strength (int ~0-9) at the latest bar
 
     def step(self, high, low, close):
         # --- Wilder ATR(length) ---
@@ -78,8 +81,13 @@ class _STAI:
         else:
             self.atr = (self.atr * (self.length - 1) + tr) / self.length
         a = self.atr
-        cp = self.prev_close if self.prev_close is not None else close
+        first = self.prev_close is None
+        cp = self.prev_close if not first else close
         self.prev_close = close
+        # strength denominator EMA — runs every bar from the first real delta (seed = first |Δclose|)
+        if not first:
+            adc = abs(close - cp)
+            self.den = adc if self.den is None else self.den + self.alpha * (adc - self.den)
         if a is None:
             return None
         hl2 = (high + low) / 2.0
@@ -119,8 +127,13 @@ class _STAI:
                 break
             cents = newc
         best = cl_fac[2]                    # "Best" cluster = highest centroid (index 2)
+        best_perf = cp3[2]                  # its performance values (same cluster membership)
         if best:
             self.target_factor = sum(best) / len(best)
+        # --- LuxAlgo signal strength = int(10 * max(avg best-cluster perf, 0) / den) ---
+        if best_perf and self.den is not None and self.den > 0:
+            num = sum(best_perf) / len(best_perf)
+            self.strength = int(max(num, 0.0) / self.den * 10.0)   # int() truncates toward 0, like Pine
         # --- final adaptive SuperTrend with the chosen factor ---
         if self.target_factor is not None:
             up = hl2 + a * self.target_factor
@@ -159,7 +172,48 @@ class SupertrendAI(GridBasketScalp):
                            self.stai_step, self.stai_perf_alpha)
         self._stai_last_bar = None
         self._stai_dir = None
+        self._stai_strength = None           # latest LuxAlgo signal strength (int ~0-9), read-only
         self._seeded = False
+
+    @property
+    def flip_exit(self):
+        """Trend-flip exit, driven by config.STAI_FLIP_EXIT (dashboard-editable,
+        live). True -> close the basket when the signal flips against it; False ->
+        hold to target/stop like the clip scalpers."""
+        return bool(getattr(self.config, "STAI_FLIP_EXIT", True))
+
+    def evaluate(self, ctx):
+        """Inherit Grid Basket Scalp's full open/add/close logic, then layer the
+        SuperTrend-AI TREND-FLIP EXIT on top — kept entirely in THIS file so the
+        shared GridBasketScalp is untouched.
+
+        super().evaluate() already handles +target / basket_stop (those keep priority:
+        they return CLOSE and we pass it through) and the OPEN when flat. Only when an
+        open basket is being HELD or topped up (ADD) and the signal has flipped against
+        it do we override that to a close. A manual override pins the direction, so
+        signal() won't flip and this never fires."""
+        d = super().evaluate(ctx)
+        if (ctx.count and self.flip_exit and d is not None
+                and d.kind in (Decision.HOLD, Decision.ADD)):
+            sig = self.signal(ctx)
+            if sig in ("BUY", "SELL") and sig != ctx.direction:
+                return Decision.close("trend flip")
+        return d
+
+    def decide(self, ctx):
+        """Apply the shared gates (base), then the SuperTrend-AI STRENGTH SELECTOR:
+        block a NEW basket OPEN whose signal strength is below config.STAI_STRENGTH_MIN
+        (0 = take all). Entries only — exits and the flip-exit are never blocked, so a
+        weak flip still cuts an open basket; this only decides which signals START one."""
+        d = super().decide(ctx)
+        if d is not None and d.kind == Decision.OPEN:
+            smin = int(getattr(self.config, "STAI_STRENGTH_MIN", 0) or 0)
+            if smin > 0:
+                s = self._stai_strength
+                if s is None or s < smin:
+                    shown = "n/a" if s is None else str(s)
+                    return Decision.hold(f"ST-AI strength {shown}<{smin}")
+        return d
 
     def signal(self, ctx):
         """Direction from the adaptive SuperTrend (updated on each new completed bar of
@@ -175,6 +229,7 @@ class SupertrendAI(GridBasketScalp):
                 for hb in hist:
                     self._stai.step(hb["high"], hb["low"], hb["close"])
                 self._stai_dir = self._stai.os
+                self._stai_strength = self._stai.strength
                 self._stai_last_bar = hist[-1].get("time")
                 self._seeded = True
         # advance one step on each NEW completed bar
@@ -186,6 +241,7 @@ class SupertrendAI(GridBasketScalp):
                 d = self._stai.step(bar["high"], bar["low"], bar["close"])
                 if d is not None:
                     self._stai_dir = d
+                self._stai_strength = self._stai.strength
         if self._stai_dir is None:
             return None
         return "BUY" if self._stai_dir == 1 else "SELL"

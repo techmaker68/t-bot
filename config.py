@@ -226,6 +226,29 @@ TREND_SLOPE_LOOKBACK = 3
 # Each strategy's own adx_min (shown per-strategy on the dashboard) stays in code.
 ADX_FILTER_ENABLED = True
 
+# ─── SuperTrend AI (adaptive clustering) — strategy-specific knobs ───
+# Only the "supertrend_ai" strategy reads these; every other strategy ignores them.
+#
+# TREND-FLIP EXIT. When True, an open basket is CLOSED the moment the SuperTrend-AI
+# signal flips against it (was BUY, trend turns SELL, or vice versa) — "one scalp per
+# signal, cut on the flip", the only positive-skew config found in testing. When False
+# the basket is held to +profit_target / basket_stop like the clip-style scalpers (a
+# trend cross does NOT close it). Dashboard-editable, applied live.
+#   NOTE: the flip-exit was only NET-POSITIVE at 1 leg; at 3/6 legs the flip realizes a
+#   multiple of the loss and goes negative — run with Basket legs = 1 for the tested edge.
+STAI_FLIP_EXIT = True
+#
+# SIGNAL-STRENGTH SELECTOR. The SuperTrend-AI tag prints a strength 0..9 (higher =
+# stronger trend). This gates NEW basket entries by that number:
+#   0  -> take ALL signals (no strength filter)
+#   1  -> only open when the signal's strength is >= 1
+#   2  -> only open when strength >= 2   ... and so on.
+# It gates ENTRIES only — it never blocks an exit, and a weak flip STILL cuts an open
+# basket (the flip-exit uses raw direction). Dashboard-editable, applied live.
+#   (Research note: higher thresholds trim signal count fast — ~26% of signals are >=4,
+#   ~4% are >=6 — without improving net on gold; useful mainly to be more selective.)
+STAI_STRENGTH_MIN = 0
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # EXECUTION / HOUSEKEEPING
@@ -344,6 +367,9 @@ _EDITABLE = {
     "TREND_RIDER_STOP":       (float, lambda v: -1000 <= v < 0,          False),
     # ADX trend-strength entry filter — fleet-wide ON/OFF (per-strategy adx_min in code).
     "ADX_FILTER_ENABLED":     (bool,  lambda v: True,                     False),
+    # SuperTrend AI only: trend-flip exit ON/OFF, and the strength-selector (0 = all).
+    "STAI_FLIP_EXIT":         (bool,  lambda v: True,                     False),
+    "STAI_STRENGTH_MIN":      (int,   lambda v: 0 <= v <= 10,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

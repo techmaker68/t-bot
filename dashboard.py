@@ -357,6 +357,10 @@ PAGE = """
         <small class="cfgdesc">Recent-Range Scalp only: how many 0.01 legs each basket stacks (and caps at). 1 = single leg = best/safe (backtest PF ~0.98–1.00). MORE legs amplify the loss — a break closes all legs together (burst 6 hit a −$1022 basket). Ignored by other strategies.</small></label>
       <label>ADX trend filter <select id="cfg_ADX_FILTER_ENABLED" onchange="showStratDesc()"><option value="true">ON</option><option value="false">OFF</option></select>
         <small class="cfgdesc">Fleet-wide ON/OFF for the ADX(14)≥30 entry filter. ON = the strategies tagged with an ADX badge below only OPEN/ADD while the market is trending (ADX above the threshold); exits never blocked. OFF = raw entries on every strategy. Which strategies carry the filter is shown per-strategy in the box above. Backtest-chosen; the &gt;1 PFs are unvalidated until tick-replay.</small></label>
+      <label data-cfgstrat="supertrend_ai">SuperTrend AI — flip exit <select id="cfg_STAI_FLIP_EXIT"><option value="true">ON</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">SuperTrend AI only: ON = close the WHOLE basket the moment the signal flips against it (one scalp per signal, cut on the flip). OFF = hold to the profit target / basket stop like the clip scalpers. Applied live. <b>NOTE:</b> only net-positive at 1 leg — set Basket legs = 1 when this is ON.</small></label>
+      <label data-cfgstrat="supertrend_ai">SuperTrend AI — min signal strength <input id="cfg_STAI_STRENGTH_MIN" type="number" step="1" min="0" max="10">
+        <small class="cfgdesc">SuperTrend AI only: only OPEN a basket when the signal's strength (the 0–9 tag number) is ≥ this. <b>0 = take every signal.</b> Entries only — it never blocks an exit, and a weak flip still cuts an open basket. Higher = more selective/rarer (≈26% of signals are ≥4, ≈4% are ≥6). Applied live.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -664,8 +668,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
