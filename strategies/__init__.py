@@ -36,6 +36,8 @@ from .basket_scalp_ema_pullback_slow import BasketScalpEmaPullbackSlow
 from .regime_router import RegimeRouter
 from .trend_rider import TrendRider
 from .supertrend_ai import SupertrendAI
+from .martingale_grid import MartingaleGrid
+from .escalating_basket import EscalatingBasket
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -63,6 +65,8 @@ _STRATEGY_CLASSES = {
     RegimeRouter.key: RegimeRouter,
     TrendRider.key: TrendRider,
     SupertrendAI.key: SupertrendAI,
+    MartingaleGrid.key: MartingaleGrid,
+    EscalatingBasket.key: EscalatingBasket,
 }
 
 

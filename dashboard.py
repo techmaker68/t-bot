@@ -361,6 +361,32 @@ PAGE = """
         <small class="cfgdesc">SuperTrend AI only: ON = close the WHOLE basket the moment the signal flips against it (one scalp per signal, cut on the flip). OFF = hold to the profit target / basket stop like the clip scalpers. Applied live. <b>NOTE:</b> only net-positive at 1 leg — set Basket legs = 1 when this is ON.</small></label>
       <label data-cfgstrat="supertrend_ai">SuperTrend AI — min signal strength <input id="cfg_STAI_STRENGTH_MIN" type="number" step="1" min="0" max="10">
         <small class="cfgdesc">SuperTrend AI only: only OPEN a basket when the signal's strength (the 0–9 tag number) is ≥ this. <b>0 = take every signal.</b> Entries only — it never blocks an exit, and a weak flip still cuts an open basket. Higher = more selective/rarer (≈26% of signals are ≥4, ≈4% are ≥6). Applied live.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — lot progression <select id="cfg_MG_PROGRESSION"><option value="x2">×2 geometric (0.01,0.02,0.04,0.08…)</option><option value="x1.5">×1.5 geometric</option><option value="linear">linear +base (0.01,0.02,0.03…)</option></select>
+        <small class="cfgdesc">Martingale Grid only: how each deeper leg is sized (base = LOT). <b>×2</b> = video-exact, closes on the smallest bounce, biggest blow-up risk (6 legs = 0.63 lots). <b>×1.5</b> = middle. <b>linear</b> = mildest (6 legs = 0.21 lots) but needs a real reversal to close. Applied live.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — grid step ($) <input id="cfg_MG_GRID_STEP" type="number" step="0.1" min="0.1">
+        <small class="cfgdesc">Martingale Grid only: add the next (bigger) leg each time price moves this many $ AGAINST the basket, from the deepest entry. Smaller = adds faster / deeper stack sooner. Applied live.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — max legs <input id="cfg_MG_MAX_LEGS" type="number" step="1" min="1" max="20">
+        <small class="cfgdesc">Martingale Grid only: HARD cap on legs per basket — the only automatic brake when the stop is OFF. With ×2, 6 legs = 0.63 lots total (a $10 adverse move = −$630 floating). Applied live.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — TP base ($/0.01) <input id="cfg_MG_BASE_PROFIT" type="number" step="0.5" min="0.5">
+        <small class="cfgdesc">Martingale Grid only: the $ a lone 0.01 leg would bank. The live basket target SCALES with total lots: target = this × (total_lots / LOT). So 7 legs-worth of lots → 7× this. Applied live.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — basket stop ($, 0 = off) <input id="cfg_MG_BASKET_STOP" type="number" step="1" max="0">
+        <small class="cfgdesc">Martingale Grid only: OPTIONAL hard floating-$ floor at which the whole basket is cut (NEGATIVE, e.g. −100). <b>0 = OFF</b> (default) — no auto-exit, a one-way move rides the growing stack until margin call. Demo only.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — base legs (burst) <input id="cfg_EB_BASE_LEGS" type="number" step="1" min="1" max="12">
+        <small class="cfgdesc">Escalating Basket only: how many equal legs the FIRST basket opens at once (default 3 × 0.01). Every leg in a basket is the same lot; the whole burst opens together and closes together.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — legs added per win <input id="cfg_EB_LEG_STEP" type="number" step="1" min="0" max="5">
+        <small class="cfgdesc">Escalating Basket only: extra legs added to the NEXT basket after each WIN (default +1): 3 → 4 → 5 → 6 … Capped at max legs. 0 = legs never grow (only the lot does).</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — lot × per win <input id="cfg_EB_LOT_MULT" type="number" step="0.1" min="1" max="5">
+        <small class="cfgdesc">Escalating Basket only: lot multiplier applied to the NEXT basket after each WIN (default ×2): 0.01 → 0.02 → 0.04 → 0.08 … Capped at max lot. 1.0 = lot never grows.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — TP base ($/0.01) <input id="cfg_EB_BASE_PROFIT" type="number" step="0.5" min="0.5">
+        <small class="cfgdesc">Escalating Basket only: scaled target — basket closes on a ~$1 favorable move, banking total-lots × ~$100 (0.03→$3, 0.08→$8, 0.20→$20…). Higher = waits for a bigger move / bigger bank.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — max legs <input id="cfg_EB_MAX_LEGS" type="number" step="1" min="1" max="40">
+        <small class="cfgdesc">Escalating Basket only: hard cap on legs after a long win streak (default 12). Stops the burst growing without limit.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — max lot <input id="cfg_EB_MAX_LOT" type="number" step="0.01" min="0.01">
+        <small class="cfgdesc">Escalating Basket only: hard cap on the per-leg lot after a long win streak (default 1.0). Caps the biggest single order.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — basket stop ($, 0 = off) <input id="cfg_EB_BASKET_STOP" type="number" step="1" max="0">
+        <small class="cfgdesc">Escalating Basket only: OPTIONAL hard $ floor at which a losing burst is cut (NEGATIVE). <b>0 = OFF</b> (default). <b>Note:</b> a loss only registers (and the reset-on-loss only fires) if a basket actually closes red — so with this OFF a losing burst just waits for a retrace and never resets the level.</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — reset after a loss <select id="cfg_EB_RESET_ON_LOSS"><option value="true">YES (back to base)</option><option value="false">NO (keep size)</option></select>
+        <small class="cfgdesc">Escalating Basket only: YES = drop back to the first basket (3 × 0.01) after a losing basket. NO = stay at the level it reached. (Only matters when a basket closes red — see the basket stop note above.)</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -668,8 +694,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';

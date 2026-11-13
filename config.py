@@ -250,6 +250,43 @@ STAI_FLIP_EXIT = True
 STAI_STRENGTH_MIN = 0
 
 
+# ─── Martingale Grid (news) — strategy-specific knobs ───
+# Only the "martingale_grid" strategy reads these; every other strategy ignores them.
+#
+# LOT PROGRESSION. How each deeper leg is sized (base = LOT above, the first leg):
+#   "x2"     geometric ×2   -> 0.01, 0.02, 0.04, 0.08, 0.16, 0.32  (video-exact; max risk)
+#   "x1.5"   geometric ×1.5 -> 0.01, 0.02, 0.03, 0.04, 0.06, 0.09  (floored monotonic)
+#   "linear" additive +base -> 0.01, 0.02, 0.03, 0.04, 0.05, 0.06  (mildest)
+MG_PROGRESSION = "x2"
+# GRID STEP ($). Add the next (bigger) leg each time price moves this far AGAINST the
+# open basket, measured from the worst (deepest) entry.
+MG_GRID_STEP = 1.0
+# MAX LEGS. Hard cap on legs in a basket — the only automatic brake when the stop is OFF.
+MG_MAX_LEGS = 6
+# SCALED TAKE-PROFIT. $ you'd bank on a lone 0.01 leg; the live target is
+#   MG_BASE_PROFIT × (total_lots / LOT) , so it grows with the whole stack (legs AND lots).
+MG_BASE_PROFIT = 1.0
+# OPTIONAL hard basket stop ($, ≤ 0). 0 = OFF (default). With it OFF a one-way move has
+# NO auto-exit — at ×2/6 legs that is 0.63 lots (a $10 adverse move = −$630 floating).
+MG_BASKET_STOP = 0.0
+
+
+# ─── Escalating Basket (compounding) — strategy-specific knobs ───
+# Only the "escalating_basket" strategy reads these. A basket is a BURST of equal legs;
+# after each WIN the next basket grows (more legs + bigger lot); a loss resets to base.
+#   legs = EB_BASE_LEGS + EB_LEG_STEP × level   (capped at EB_MAX_LEGS)
+#   lot  = LOT × EB_LOT_MULT ^ level            (capped at EB_MAX_LOT)
+EB_BASE_LEGS = 3           # legs in the first basket (all the same lot)
+EB_LEG_STEP = 1            # extra legs added per WIN
+EB_LOT_MULT = 2.0          # lot multiplier per WIN (×2 = double each win)
+EB_BASE_PROFIT = 1.0       # scaled TP $/0.01-unit (closes on a ~$1 favorable move)
+EB_MAX_LEGS = 12           # hard cap on legs after a long win streak
+EB_MAX_LOT = 1.0           # hard cap on the per-leg lot
+EB_BASKET_STOP = 0.0       # optional hard $ stop (≤0; 0 = OFF). Needed for a loss to
+                           # register (and thus for the reset-on-loss to ever fire).
+EB_RESET_ON_LOSS = True    # True = drop back to Basket 1 after a losing basket
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # EXECUTION / HOUSEKEEPING
 # ─────────────────────────────────────────────────────────────────────────────
@@ -370,6 +407,21 @@ _EDITABLE = {
     # SuperTrend AI only: trend-flip exit ON/OFF, and the strength-selector (0 = all).
     "STAI_FLIP_EXIT":         (bool,  lambda v: True,                     False),
     "STAI_STRENGTH_MIN":      (int,   lambda v: 0 <= v <= 10,             False),
+    # Martingale Grid only: progression / grid step / leg cap / scaled-TP base / opt stop.
+    "MG_PROGRESSION":         (str,   lambda v: v in ("x2","x1.5","linear"), False),
+    "MG_GRID_STEP":           (float, lambda v: 0 < v <= 1000,            False),
+    "MG_MAX_LEGS":            (int,   lambda v: 1 <= v <= 20,             False),
+    "MG_BASE_PROFIT":         (float, lambda v: 0 < v <= 1000,           False),
+    "MG_BASKET_STOP":         (float, lambda v: -100000 <= v <= 0,       False),
+    # Escalating Basket only: burst size / growth per win / caps / scaled-TP base / stop.
+    "EB_BASE_LEGS":           (int,   lambda v: 1 <= v <= 12,            False),
+    "EB_LEG_STEP":            (int,   lambda v: 0 <= v <= 5,             False),
+    "EB_LOT_MULT":            (float, lambda v: 1 <= v <= 5,            False),
+    "EB_BASE_PROFIT":         (float, lambda v: 0 < v <= 1000,           False),
+    "EB_MAX_LEGS":            (int,   lambda v: 1 <= v <= 40,            False),
+    "EB_MAX_LOT":             (float, lambda v: 0.01 <= v <= 100,        False),
+    "EB_BASKET_STOP":         (float, lambda v: -100000 <= v <= 0,       False),
+    "EB_RESET_ON_LOSS":       (bool,  lambda v: True,                     False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via
