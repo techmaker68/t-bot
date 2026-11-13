@@ -567,8 +567,7 @@ function manualOrder(side){
     post('/api/order/'+side);
 }
 function closeBasket(){
-  if(confirm('Close the current basket now? (engine keeps running)'))
-    post('/api/close');
+  post('/api/close');            // immediate, no confirmation
 }
 // Arm ONE manual recovery burst. This routes THROUGH the strategy (/api/recovery):
 // the burst opens only while a basket is parked, is gated by the entry guards
