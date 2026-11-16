@@ -293,6 +293,17 @@ def basket_profit(positions):
     return sum(p.profit + p.swap for p in positions)
 
 
+def account_balance():
+    """Current REALIZED account balance in the account currency, or None if it
+    can't be read (not connected / backtest). Read-only — never trades. Balance
+    excludes floating P&L, so when the basket is flat balance == equity."""
+    try:
+        acc = mt5.account_info()
+        return float(acc.balance) if acc is not None else None
+    except Exception:
+        return None
+
+
 def _filling_mode(symbol):
     """Pick an order filling mode the broker/symbol actually supports."""
     info = mt5.symbol_info(symbol)

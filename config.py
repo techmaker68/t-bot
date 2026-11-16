@@ -285,6 +285,12 @@ EB_MAX_LOT = 1.0           # hard cap on the per-leg lot
 EB_BASKET_STOP = 0.0       # optional hard $ stop (≤0; 0 = OFF). Needed for a loss to
                            # register (and thus for the reset-on-loss to ever fire).
 EB_RESET_ON_LOSS = True    # True = drop back to Basket 1 after a losing basket
+EB_GUARD_MOVE = 15.0       # BALANCE GATE: before stepping UP a level, the account
+                           # balance must be able to absorb a $EB_GUARD_MOVE adverse
+                           # price move at the NEXT level's size (total_lots × $100 ×
+                           # EB_GUARD_MOVE). If not, the level is HELD until the balance
+                           # (grown by banked wins) can carry it. 0 = gate OFF (always
+                           # advance on a win, the old behaviour). Only gates stepping UP.
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -422,6 +428,7 @@ _EDITABLE = {
     "EB_MAX_LOT":             (float, lambda v: 0.01 <= v <= 100,        False),
     "EB_BASKET_STOP":         (float, lambda v: -100000 <= v <= 0,       False),
     "EB_RESET_ON_LOSS":       (bool,  lambda v: True,                     False),
+    "EB_GUARD_MOVE":          (float, lambda v: 0 <= v <= 100000,         False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

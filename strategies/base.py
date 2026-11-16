@@ -168,6 +168,13 @@ class Context:
             return None
         return min(prices) if direction == "BUY" else max(prices)
 
+    def balance(self):
+        """Live REALIZED account balance (account currency), or None if the data
+        source can't provide it (e.g. backtest / offline). A strategy that sizes
+        or gates off balance must treat None as 'unknown' and not block on it."""
+        fn = getattr(self._mt5c, "account_balance", None)
+        return fn() if fn else None
+
 
 class Strategy:
     """Base class. Subclass and implement evaluate()."""

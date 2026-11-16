@@ -387,6 +387,8 @@ PAGE = """
         <small class="cfgdesc">Escalating Basket only: OPTIONAL hard $ floor at which a losing burst is cut (NEGATIVE). <b>0 = OFF</b> (default). <b>Note:</b> a loss only registers (and the reset-on-loss only fires) if a basket actually closes red — so with this OFF a losing burst just waits for a retrace and never resets the level.</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — reset after a loss <select id="cfg_EB_RESET_ON_LOSS"><option value="true">YES (back to base)</option><option value="false">NO (keep size)</option></select>
         <small class="cfgdesc">Escalating Basket only: YES = drop back to the first basket (3 × 0.01) after a losing basket. NO = stay at the level it reached. (Only matters when a basket closes red — see the basket stop note above.)</small></label>
+      <label data-cfgstrat="escalating_basket">Escalating — balance gate ($ move, 0 = off) <input id="cfg_EB_GUARD_MOVE" type="number" step="1" min="0"></label>
+        <small class="cfgdesc">Escalating Basket only: a win only steps UP a level if the live balance can absorb a $-this adverse move at the NEXT level's size (need = next total-lots × $100 × this). Otherwise it HOLDS the level and keeps banking until the balance grows into it. e.g. 15 → on a $150 balance it rides 4×0.02 (need $120) but holds before 5×0.04 (need $300). <b>0 = OFF</b> (always step up on a win). Applied live.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -693,7 +695,7 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','DRY_RUN'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){

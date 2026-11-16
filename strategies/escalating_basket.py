@@ -18,7 +18,9 @@ HOW IT WORKS (level starts at 0)
 
   - FLAT -> open the whole burst at once (engine burst, all legs same lot).
   - OPEN -> just HOLD the burst (no adds) until the scaled target, then CLOSE.
-  - WIN  (closed at target) -> level += 1  (next basket bigger).
+  - WIN  (closed at target) -> step up to the next level (bigger basket) ONLY IF
+    the account balance can carry it (see BALANCE GATE below); otherwise HOLD the
+    current level and keep banking until the balance grows enough.
   - LOSS (closed at the optional stop) -> level = 0  (reset to Basket 1), if
     EB_RESET_ON_LOSS. NOTE: a "loss" is only detected when a basket actually closes
     red — which needs EB_BASKET_STOP set (or a manual close). With the stop OFF
@@ -28,6 +30,15 @@ TAKE-PROFIT — scaled by lots (same idea as the martingale): target =
   EB_BASE_PROFIT × (total_lots / LOT), so every basket closes on a ~$1 favorable
   move and banks total_lots × ~$100 — bigger basket banks more (0.03→$3, 0.08→$8,
   0.20→$20, 0.48→$48), exactly the stepping-equity shape.
+
+BALANCE GATE (EB_GUARD_MOVE): a win only steps the level UP if the live account
+balance can absorb a $EB_GUARD_MOVE adverse price move at the NEXT level's size
+(required = next total_lots × $100 × EB_GUARD_MOVE). If not, the level is HELD and
+the strategy keeps opening the SAME-size basket, banking wins, until the balance
+(grown by those wins) can carry the step. 0 = gate off. Only gates stepping UP; a
+loss still resets as usual. Balance unknown (backtest/offline) never blocks.
+  e.g. $EB_GUARD_MOVE=15, balance $150: base 3×0.01 and 4×0.02 (need $120) are OK,
+  but 5×0.04 (need $300) is held until the balance reaches $300.
 
 TREND / SIDE: plain Grid-Basket trend (MA6, cross-only); manual override wins.
 No ADX gate. Demo only — a losing burst at a HIGH level (big legs × big lot) is a
@@ -63,19 +74,53 @@ class EscalatingBasket(GridBasketScalp):
         super().__init__(config)
         self._level = 0          # 0 = base; +1 per win, 0 on a reset-loss
         self._pending = None     # 'win' | 'loss' outcome of the just-closed basket
+        self._gate_hold = False  # last win could NOT step up (balance gate) -> held
 
     # ---- per-level sizing (config-driven, dashboard-editable) ----
-    def _legs(self):
+    # `level=None` means "the current level"; pass an explicit level to size a
+    # PROSPECTIVE basket (used by the balance gate to price the next level).
+    def _legs(self, level=None):
+        lv = self._level if level is None else level
         base = int(getattr(self.config, "EB_BASE_LEGS", 3) or 3)
         step = int(getattr(self.config, "EB_LEG_STEP", 1) or 0)
         cap = int(getattr(self.config, "EB_MAX_LEGS", 12) or 12)
-        return max(1, min(base + step * self._level, cap))
+        return max(1, min(base + step * lv, cap))
 
-    def _lot(self):
+    def _lot(self, level=None):
+        lv = self._level if level is None else level
         base = float(self._p("base_lot", "LOT"))
         mult = float(getattr(self.config, "EB_LOT_MULT", 2.0) or 1.0)
         capl = float(getattr(self.config, "EB_MAX_LOT", 1.0) or 1.0)
-        return max(0.01, min(round(base * (mult ** self._level), 2), capl))
+        return max(0.01, min(round(base * (mult ** lv), 2), capl))
+
+    # ---- BALANCE GATE: only step up when the account can carry the next level ----
+    def _total_lots_at(self, level):
+        """Whole-basket lots a given level would open (legs × per-leg lot, capped)."""
+        return self._legs(level) * self._lot(level)
+
+    def _required_balance(self, level):
+        """Balance needed to safely carry `level`: enough to absorb a
+        $EB_GUARD_MOVE adverse move at that basket's size. For gold, 0.01 lot ≈ $1
+        per $1 move, so $/$-move = total_lots × 100, and the account must cover
+        EB_GUARD_MOVE of them. 0 guard -> 0 (gate off)."""
+        guard = float(getattr(self.config, "EB_GUARD_MOVE", 0.0) or 0.0)
+        if guard <= 0:
+            return 0.0
+        return self._total_lots_at(level) * 100.0 * guard
+
+    def _can_afford(self, level, ctx):
+        """True if the live balance can carry `level` (or the gate is off / balance
+        unknown — in which case we never block)."""
+        req = self._required_balance(level)
+        if req <= 0:
+            return True
+        try:
+            bal = ctx.balance()
+        except Exception:
+            bal = None
+        if bal is None:
+            return True            # unknown (backtest/offline) -> don't block
+        return bal >= req
 
     @property
     def burst_open(self):
@@ -99,9 +144,16 @@ class EscalatingBasket(GridBasketScalp):
         # Apply the last basket's outcome once we're FLAT, before opening the next.
         if ctx.count == 0 and self._pending is not None:
             if self._pending == "win":
-                self._level += 1
+                # Balance gate: only step UP if the account can carry the next
+                # level; otherwise HOLD this level and keep banking until it can.
+                if self._can_afford(self._level + 1, ctx):
+                    self._level += 1
+                    self._gate_hold = False
+                else:
+                    self._gate_hold = True
             elif self._pending == "loss" and reset_on_loss:
                 self._level = 0
+                self._gate_hold = False
             self._pending = None
 
         # Scaled target: grows with total lots -> closes on a ~fixed favorable move.
@@ -137,9 +189,13 @@ class EscalatingBasket(GridBasketScalp):
         # 3) BASKET OPEN -> hold the burst to target/stop (no adds within a basket).
         self._confirm_dir = None
         self._confirm_n = 0
+        gate = ""
+        if getattr(self, "_gate_hold", False):
+            gate = (f" [held @L{self._level}: need "
+                    f"${self._required_balance(self._level + 1):.0f} for L{self._level + 1}]")
         return Decision.hold(
             f"L{self._level}: {ctx.count}/{self._legs()} legs x{self._lot()} "
-            f"-> target ${tp:.0f}")
+            f"-> target ${tp:.0f}{gate}")
 
     def params(self):
         p = super().params()
@@ -148,4 +204,12 @@ class EscalatingBasket(GridBasketScalp):
         p["PROFIT_TARGET"] = f"${float(getattr(self.config, 'EB_BASE_PROFIT', 1.0)):.2g}×lots"
         stop = float(getattr(self.config, "EB_BASKET_STOP", 0.0) or 0.0)
         p["BASKET_STOP"] = stop if stop < 0 else "off"
+        guard = float(getattr(self.config, "EB_GUARD_MOVE", 0.0) or 0.0)
+        if guard > 0:
+            nxt = self._level + 1
+            held = " (HELD — balance<need)" if getattr(self, "_gate_hold", False) else ""
+            p["LEVEL_GATE"] = (f"${self._required_balance(nxt):.0f} to reach L{nxt} "
+                               f"(survive ${guard:g} move){held}")
+        else:
+            p["LEVEL_GATE"] = "off"
         return p
