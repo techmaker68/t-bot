@@ -38,6 +38,8 @@ from .trend_rider import TrendRider
 from .supertrend_ai import SupertrendAI
 from .martingale_grid import MartingaleGrid
 from .escalating_basket import EscalatingBasket
+from .ma200_retest import MA200Retest
+from .di_trend_scalp import DiTrendScalp
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -67,6 +69,8 @@ _STRATEGY_CLASSES = {
     SupertrendAI.key: SupertrendAI,
     MartingaleGrid.key: MartingaleGrid,
     EscalatingBasket.key: EscalatingBasket,
+    MA200Retest.key: MA200Retest,
+    DiTrendScalp.key: DiTrendScalp,
 }
 
 

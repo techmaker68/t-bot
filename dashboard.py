@@ -371,6 +371,10 @@ PAGE = """
         <small class="cfgdesc">Martingale Grid only: the $ a lone 0.01 leg would bank. The live basket target SCALES with total lots: target = this × (total_lots / LOT). So 7 legs-worth of lots → 7× this. Applied live.</small></label>
       <label data-cfgstrat="martingale_grid">Martingale — basket stop ($, 0 = off) <input id="cfg_MG_BASKET_STOP" type="number" step="1" max="0">
         <small class="cfgdesc">Martingale Grid only: OPTIONAL hard floating-$ floor at which the whole basket is cut (NEGATIVE, e.g. −100). <b>0 = OFF</b> (default) — no auto-exit, a one-way move rides the growing stack until margin call. Demo only.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — DI chop filter <select id="cfg_MG_DI_FILTER"><option value="false">OFF</option><option value="true">ON (chop only)</option></select>
+        <small class="cfgdesc">Martingale Grid only: <b>OFF = default</b>. ON = only open a new basket while the DMI DI+/DI− lines are TANGLED (|gap| below the threshold = ranging/chop), the one regime the martingale survives. Note: backtests show this trades LESS, not more profitably (it can't tell chop-that-stays from chop-that-breaks) — a knob to experiment with, not a fix.</small></label>
+      <label data-cfgstrat="martingale_grid">Martingale — DI tangle threshold <input id="cfg_MG_DI_THRESH" type="number" step="1" min="1" max="100"></label>
+        <small class="cfgdesc">Martingale Grid only: the |DI+ − DI−| below which the lines count as "tangled" (chop). Smaller = stricter (only dead-flat chop). Default 12. Only used when the DI chop filter is ON.</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — base legs (burst) <input id="cfg_EB_BASE_LEGS" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">Escalating Basket only: how many equal legs the FIRST basket opens at once (default 3 × 0.01). Every leg in a basket is the same lot; the whole burst opens together and closes together.</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — legs added per win <input id="cfg_EB_LEG_STEP" type="number" step="1" min="0" max="5">
@@ -389,6 +393,30 @@ PAGE = """
         <small class="cfgdesc">Escalating Basket only: YES = drop back to the first basket (3 × 0.01) after a losing basket. NO = stay at the level it reached. (Only matters when a basket closes red — see the basket stop note above.)</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — balance gate ($ move, 0 = off) <input id="cfg_EB_GUARD_MOVE" type="number" step="1" min="0"></label>
         <small class="cfgdesc">Escalating Basket only: a win only steps UP a level if the live balance can absorb a $-this adverse move at the NEXT level's size (need = next total-lots × $100 × this). Otherwise it HOLDS the level and keeps banking until the balance grows into it. e.g. 15 → on a $150 balance it rides 4×0.02 (need $120) but holds before 5×0.04 (need $300). <b>0 = OFF</b> (always step up on a win). Applied live.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — timeframe <select id="cfg_MA200R_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
+        <small class="cfgdesc">MA200 Retest only: timeframe for ALL signals (MA, ATR, DMI, retest). <b>M15 is the validated default</b> (PF 1.24, 4/4 quarters); M5 also passes but weaker.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — MA period <input id="cfg_MA200R_MA_PERIOD" type="number" step="1" min="20" max="500"></label>
+        <small class="cfgdesc">MA200 Retest only: SMA period for the trend regime (above = longs only, below = shorts only). Default 200.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — retest lookback (bars) <input id="cfg_MA200R_RETEST_LOOK" type="number" step="1" min="1" max="30"></label>
+        <small class="cfgdesc">MA200 Retest only: how many recent bars the pullback-to-MA is measured over. Default 5.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — retest distance (×ATR) <input id="cfg_MA200R_RETEST_ATR" type="number" step="0.1" min="0.1" max="5"></label>
+        <small class="cfgdesc">MA200 Retest only: a "retest" counts when price came within this × ATR of the MA. Default 0.5.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — stop cap (×ATR) <input id="cfg_MA200R_STOP_ATR" type="number" step="0.1" min="0.2" max="10"></label>
+        <small class="cfgdesc">MA200 Retest only: initial stop = max(pullback swing, entry − this×ATR). <b>1.5 is the tuned floor</b> (best PF + 4/4 folds); tighter clips winners, wider grows the tail. Applied live.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — ATR period <input id="cfg_MA200R_ATR_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">MA200 Retest only: ATR period for stop sizing + retest distance. Default 14.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — DI period <input id="cfg_MA200R_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">MA200 Retest only: period of the DMI DI+/DI− lines used for the conviction filter. Default 14.</small></label>
+      <label data-cfgstrat="ma200_retest">MA200 — DI-gap conviction <select id="cfg_MA200R_DI_GAP"><option value="true">ON (require widening gap)</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">MA200 Retest only: ON = only enter when the DMI DI lines agree with the trend AND the gap is WIDENING (strong conviction) — the filter that saved the weakest walk-forward quarter. OFF = enter on the retest+candle alone.</small></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — timeframe <select id="cfg_DISCALP_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
+        <small class="cfgdesc">DI Trend Scalp only: timeframe for the DMI DI-line / ADX trend signal. Default M5.</small></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — DI/ADX period <input id="cfg_DISCALP_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">DI Trend Scalp only: period of the DMI DI+/DI− lines and ADX. Default 14 (matches the charted indicator).</small></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — ADX minimum <input id="cfg_DISCALP_ADX_MIN" type="number" step="1" min="0" max="100"></label>
+        <small class="cfgdesc">DI Trend Scalp only: only open a basket when ADX is above this (trending, not chop). Default 20. Set 0 to disable the ADX gate.</small></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — slope lookback (bars) <input id="cfg_DISCALP_SLOPE_BARS" type="number" step="1" min="1" max="20"></label>
+        <small class="cfgdesc">DI Trend Scalp only: how many bars the DI-gap SLOPE ("which line is rising") is measured over. The side flips when this slope turns over — on a flip the basket closes and REVERSES to scalp the new side. Smaller = flips faster (whippier); larger = smoother/slower. Default 3.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -695,8 +723,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';

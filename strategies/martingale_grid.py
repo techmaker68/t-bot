@@ -96,6 +96,19 @@ class MartingaleGrid(GridBasketScalp):
             lot = base * n
         return max(0.01, round(lot, 2))
 
+    def _di_filter_blocks(self, ctx):
+        """Optional DI chop filter (MG_DI_FILTER, default OFF). When ON, only OPEN a
+        new basket while the DMI DI lines are TANGLED (|DI+ - DI-| < MG_DI_THRESH =
+        no clear trend = ranging), since the martingale only survives in chop. Returns
+        True to BLOCK the open. Default off -> never blocks (current behaviour)."""
+        if not bool(getattr(self.config, "MG_DI_FILTER", False)):
+            return False
+        thresh = float(getattr(self.config, "MG_DI_THRESH", 12.0) or 12.0)
+        dip, dim, gap, _gp = self._dmi(ctx, self.adx_tf, 14)
+        if dip is None:
+            return True                       # not enough data yet -> don't open
+        return abs(gap) >= thresh             # lines spread = trending -> block
+
     def evaluate(self, ctx):
         """Adverse-move martingale grid with a lot-scaled take-profit.
 
@@ -135,6 +148,8 @@ class MartingaleGrid(GridBasketScalp):
             need = max(1, int(getattr(self, "confirm_checks", 1) or 1))
             if self._confirm_n < need:
                 return Decision.hold(f"confirming {direction} {self._confirm_n}/{need}")
+            if self._di_filter_blocks(ctx):
+                return Decision.hold("DI filter: not choppy (lines spread)")
             return Decision.open(direction, self.lot_for(1))
 
         # 3) BASKET OPEN -> add a bigger leg on a MG_GRID_STEP adverse move.
@@ -163,4 +178,8 @@ class MartingaleGrid(GridBasketScalp):
         p["PROFIT_TARGET"] = f"${float(getattr(self.config, 'MG_BASE_PROFIT', 1.0)):.2g}×lots"
         stop = float(getattr(self.config, "MG_BASKET_STOP", 0.0) or 0.0)
         p["BASKET_STOP"] = stop if stop < 0 else "off"
+        if bool(getattr(self.config, "MG_DI_FILTER", False)):
+            p["DI_FILTER"] = f"chop-only |gap|<{float(getattr(self.config,'MG_DI_THRESH',12.0)):.0f}"
+        else:
+            p["DI_FILTER"] = "off"
         return p

@@ -269,6 +269,11 @@ MG_BASE_PROFIT = 1.0
 # OPTIONAL hard basket stop ($, ≤ 0). 0 = OFF (default). With it OFF a one-way move has
 # NO auto-exit — at ×2/6 legs that is 0.63 lots (a $10 adverse move = −$630 floating).
 MG_BASKET_STOP = 0.0
+# OPTIONAL DI chop filter (default OFF). ON = only open a new basket while the DMI DI
+# lines are TANGLED (|DI+ - DI-| < MG_DI_THRESH = ranging), since the martingale only
+# survives in chop. (Backtested as trades-less-not-more-profitable; a knob to explore.)
+MG_DI_FILTER = False
+MG_DI_THRESH = 12.0
 
 
 # ─── Escalating Basket (compounding) — strategy-specific knobs ───
@@ -285,6 +290,24 @@ EB_MAX_LOT = 1.0           # hard cap on the per-leg lot
 EB_BASKET_STOP = 0.0       # optional hard $ stop (≤0; 0 = OFF). Needed for a loss to
                            # register (and thus for the reset-on-loss to ever fire).
 EB_RESET_ON_LOSS = True    # True = drop back to Basket 1 after a losing basket
+# ---- DI Trend Scalp (DMI) — basket scalper trend-set by the DMI DI lines ----
+DISCALP_TF        = "M5"    # timeframe for the DI/ADX trend signal
+DISCALP_DI_PERIOD = 14      # DMI DI-line / ADX period
+DISCALP_ADX_MIN   = 20.0    # only trade when ADX > this (trending, not chop)
+DISCALP_SLOPE_BARS = 3      # bars over which the DI gap slope ("which line is rising") is measured
+
+# ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
+#   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
+#   conviction; ONE position, 1.5xATR-capped stop, ride to the MA flip (no TP).
+MA200R_TF          = "M15"  # timeframe for ALL signals (M5 / M15 / M30 / H1)
+MA200R_MA_PERIOD   = 200    # SMA period for the trend regime
+MA200R_RETEST_LOOK = 5      # bars the pullback is measured over
+MA200R_RETEST_ATR  = 0.5    # retest = price came within this x ATR of the MA
+MA200R_STOP_ATR    = 1.5    # initial stop cap = entry - this x ATR (1.5 = the floor)
+MA200R_ATR_PERIOD  = 14     # ATR period (stop sizing + retest distance)
+MA200R_DI_PERIOD   = 14     # DMI DI-line period
+MA200R_DI_GAP      = True   # require DI agreement + widening gap (conviction filter)
+
 EB_GUARD_MOVE = 15.0       # BALANCE GATE: before stepping UP a level, the account
                            # balance must be able to absorb a $EB_GUARD_MOVE adverse
                            # price move at the NEXT level's size (total_lots × $100 ×
@@ -419,6 +442,8 @@ _EDITABLE = {
     "MG_MAX_LEGS":            (int,   lambda v: 1 <= v <= 20,             False),
     "MG_BASE_PROFIT":         (float, lambda v: 0 < v <= 1000,           False),
     "MG_BASKET_STOP":         (float, lambda v: -100000 <= v <= 0,       False),
+    "MG_DI_FILTER":           (bool,  lambda v: True,                     False),
+    "MG_DI_THRESH":           (float, lambda v: 0 < v <= 100,            False),
     # Escalating Basket only: burst size / growth per win / caps / scaled-TP base / stop.
     "EB_BASE_LEGS":           (int,   lambda v: 1 <= v <= 12,            False),
     "EB_LEG_STEP":            (int,   lambda v: 0 <= v <= 5,             False),
@@ -429,6 +454,18 @@ _EDITABLE = {
     "EB_BASKET_STOP":         (float, lambda v: -100000 <= v <= 0,       False),
     "EB_RESET_ON_LOSS":       (bool,  lambda v: True,                     False),
     "EB_GUARD_MOVE":          (float, lambda v: 0 <= v <= 100000,         False),
+    "MA200R_TF":              (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
+    "MA200R_MA_PERIOD":       (int,   lambda v: 20 <= v <= 500,           False),
+    "MA200R_RETEST_LOOK":     (int,   lambda v: 1 <= v <= 30,             False),
+    "MA200R_RETEST_ATR":      (float, lambda v: 0 < v <= 5,               False),
+    "MA200R_STOP_ATR":        (float, lambda v: 0.2 <= v <= 10,           False),
+    "MA200R_ATR_PERIOD":      (int,   lambda v: 2 <= v <= 100,            False),
+    "MA200R_DI_PERIOD":       (int,   lambda v: 2 <= v <= 100,            False),
+    "MA200R_DI_GAP":          (bool,  lambda v: True,                      False),
+    "DISCALP_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
+    "DISCALP_DI_PERIOD":      (int,   lambda v: 2 <= v <= 100,            False),
+    "DISCALP_ADX_MIN":        (float, lambda v: 0 <= v <= 100,            False),
+    "DISCALP_SLOPE_BARS":     (int,   lambda v: 1 <= v <= 20,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

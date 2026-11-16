@@ -337,6 +337,122 @@ class Strategy:
             adx = (adx * (p - 1) + d) / p
         return adx
 
+    def _dmi(self, ctx, tf="M5", period=14):
+        """DI+/DI- (Wilder-smoothed) on completed `tf` bars, matching the pasted
+        BeikabuOyaji DMI (the DI lines use Wilder smoothing). Returns
+        (di_plus, di_minus, gap, gap_prev) where gap = di_plus - di_minus:
+          sign  -> direction (DI+ ahead = bullish control),
+          |gap| -> conviction (wide = strong move, tangled/near-0 = chop),
+          gap vs gap_prev -> widening (expanding) or narrowing.
+        Returns (None, None, None, None) until there is enough history. Shared so any
+        strategy can use it as a trend-setter or a chop filter. Same maths live and in
+        backtest (completed bars only, no look-ahead)."""
+        p = int(period)
+        if p < 2:
+            return (None, None, None, None)
+        bars = ctx.bars_at(tf, max(p * 6, 60))
+        if not bars or len(bars) < p * 2 + 2:
+            return (None, None, None, None)
+        n = len(bars)
+        str_ = sp = sn = 0.0
+        gaps = []
+        for i in range(1, n):
+            up = bars[i]["high"] - bars[i - 1]["high"]
+            dn = bars[i - 1]["low"] - bars[i]["low"]
+            pdm = up if (up > dn and up > 0) else 0.0
+            ndm = dn if (dn > up and dn > 0) else 0.0
+            tr = max(bars[i]["high"] - bars[i]["low"],
+                     abs(bars[i]["high"] - bars[i - 1]["close"]),
+                     abs(bars[i]["low"] - bars[i - 1]["close"]))
+            str_ = str_ - str_ / p + tr
+            sp = sp - sp / p + pdm
+            sn = sn - sn / p + ndm
+            if str_ > 0:
+                gaps.append(sp / str_ * 100 - sn / str_ * 100)
+            else:
+                gaps.append(0.0)
+        dip = (sp / str_ * 100) if str_ > 0 else 0.0
+        dim = (sn / str_ * 100) if str_ > 0 else 0.0
+        gap = gaps[-1]
+        gap_prev = gaps[-2] if len(gaps) >= 2 else gaps[-1]
+        return (dip, dim, gap, gap_prev)
+
+    def _dmi_adx(self, ctx, tf="M5", period=14):
+        """ADX per the pasted BeikabuOyaji DMI = SMA of DX over `period` (NOT Wilder;
+        the base's _adx_value is Wilder). Uses the same Wilder DI maths as `_dmi`, so
+        it matches the ADX line the user charts. Returns the latest ADX or None until
+        there is enough history. Shared helper for an 'ADX > N' regime gate."""
+        p = int(period)
+        if p < 2:
+            return None
+        bars = ctx.bars_at(tf, max(p * 8, 80))
+        if not bars or len(bars) < p * 3:
+            return None
+        str_ = sp = sn = 0.0
+        dxs = []
+        for i in range(1, len(bars)):
+            up = bars[i]["high"] - bars[i - 1]["high"]
+            dn = bars[i - 1]["low"] - bars[i]["low"]
+            pdm = up if (up > dn and up > 0) else 0.0
+            ndm = dn if (dn > up and dn > 0) else 0.0
+            tr = max(bars[i]["high"] - bars[i]["low"],
+                     abs(bars[i]["high"] - bars[i - 1]["close"]),
+                     abs(bars[i]["low"] - bars[i - 1]["close"]))
+            str_ = str_ - str_ / p + tr
+            sp = sp - sp / p + pdm
+            sn = sn - sn / p + ndm
+            if str_ > 0:
+                dip = sp / str_ * 100; dim = sn / str_ * 100; s = dip + dim
+                dxs.append(abs(dip - dim) / s * 100 if s > 0 else 0.0)
+            else:
+                dxs.append(0.0)
+        if len(dxs) < p:
+            return None
+        return sum(dxs[-p:]) / p
+
+    def _dmi_gaps(self, ctx, tf="M5", period=14, n=4):
+        """The last `n` DMI gap values (DI+ - DI-, Wilder) on completed `tf` bars,
+        oldest->newest, for SLOPE / turn detection (gap rising = DI+ pulling up =
+        bullish momentum; gap falling = bearish). Returns None until enough history.
+        Shared so a strategy can read 'which DI line is going up' over a lookback."""
+        p = int(period)
+        if p < 2:
+            return None
+        bars = ctx.bars_at(tf, max(p * 6, 60) + n)
+        if not bars or len(bars) < p * 2 + 2:
+            return None
+        str_ = sp = sn = 0.0
+        gaps = []
+        for i in range(1, len(bars)):
+            up = bars[i]["high"] - bars[i - 1]["high"]
+            dn = bars[i - 1]["low"] - bars[i]["low"]
+            pdm = up if (up > dn and up > 0) else 0.0
+            ndm = dn if (dn > up and dn > 0) else 0.0
+            tr = max(bars[i]["high"] - bars[i]["low"],
+                     abs(bars[i]["high"] - bars[i - 1]["close"]),
+                     abs(bars[i]["low"] - bars[i - 1]["close"]))
+            str_ = str_ - str_ / p + tr
+            sp = sp - sp / p + pdm
+            sn = sn - sn / p + ndm
+            gaps.append((sp / str_ * 100 - sn / str_ * 100) if str_ > 0 else 0.0)
+        return gaps[-n:] if len(gaps) >= n else None
+
+    @staticmethod
+    def _atr_from_bars(bars, period=14):
+        """Wilder ATR (PRICE units) from a list of OHLC bar dicts (oldest->newest).
+        None until there are enough bars. Shared helper for ATR-sized stops."""
+        p = int(period)
+        if not bars or len(bars) < p + 1:
+            return None
+        trs = []
+        for i in range(1, len(bars)):
+            h = bars[i]["high"]; l = bars[i]["low"]; pc = bars[i - 1]["close"]
+            trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        atr = sum(trs[:p]) / p
+        for tr in trs[p:]:
+            atr = (atr * (p - 1) + tr) / p
+        return atr
+
     @classmethod
     def active_filters(cls):
         """Human-readable list of the shared entry filters this strategy applies,
