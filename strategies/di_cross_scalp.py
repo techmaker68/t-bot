@@ -71,6 +71,7 @@ class DiCrossScalp(GridBasketScalp):
     def _adx_min(self):    return float(getattr(self.config, "DISCROSS_ADX_MIN", 20.0) or 0.0)
     def _turn_flip(self):  return bool(getattr(self.config, "DISCROSS_TURN_FLIP", True))
     def _turn_bars(self):  return max(1, int(getattr(self.config, "DISCROSS_TURN_BARS", 2) or 2))
+    def _converge(self):   return bool(getattr(self.config, "DISCROSS_CONFIRM_CONVERGE", False))
 
     def _need(self):
         """Bars to fetch for a settled Wilder DI read (same window as base._dmi),
@@ -101,10 +102,25 @@ class DiCrossScalp(GridBasketScalp):
         pdip, pdim, _pg = past
         if pdip is None:
             return cross_side                                # not enough history -> cross only
+        green_slope = dip - pdip                             # DI+ (green) own slope
+        red_slope = dim - pdim                               # DI- (red) own slope
+        converge = self._converge()
         if dip >= dim:                                       # GREEN (DI+) on top -> a BUY regime
-            return "BUY" if (dip - pdip) >= 0 else "SELL"    # green falling -> buyers fading -> SELL
+            if green_slope >= 0:
+                return "BUY"                                 # leader still rising -> hold BUY
+            # green (leader) falling -> flip to SELL. With convergence on, only flip if
+            # the RED line is also turning UP toward green (a real pinch), else hold.
+            if converge and red_slope <= 0:
+                return "BUY"                                 # bottom line not converging -> no flip
+            return "SELL"
         else:                                                # RED (DI-) on top -> a SELL regime
-            return "SELL" if (dim - pdim) >= 0 else "BUY"    # red falling -> sellers fading -> BUY
+            if red_slope >= 0:
+                return "SELL"                                # leader still rising -> hold SELL
+            # red (leader) falling -> flip to BUY. With convergence on, only flip if the
+            # GREEN line is also turning UP toward red, else hold the SELL.
+            if converge and green_slope <= 0:
+                return "SELL"                                # bottom line not converging -> no flip
+            return "BUY"
 
     def signal(self, ctx):
         """Side for a NEW basket = which line is on top now. The optional ADX filter
@@ -133,6 +149,8 @@ class DiCrossScalp(GridBasketScalp):
         p["TREND"] = f"DMI DI — LIVE bar ({self._tf()}, p{self._di_period()})"
         p["FLIP_ON"] = (f"cross + leading-line turn (sensitivity {self._turn_bars()} candles)"
                         if self._turn_flip() else "cross only (which line on top)")
+        if self._turn_flip() and self._converge():
+            p["TURN_CONFIRM"] = "both lines converging"
         p["ADX_GATE"] = (f">{self._adx_min():.0f} (opens only)" if self._use_adx() else "off")
         p["ON_FLIP"] = "close + reverse"
         return p

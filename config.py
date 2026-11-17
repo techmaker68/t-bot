@@ -305,6 +305,9 @@ DISCROSS_ADX_MIN   = 20.0    # ADX gate for OPENS only, used when DISCROSS_USE_A
 DISCROSS_TURN_FLIP = True    # also flip when the LEADING (on-top) DI line turns against the basket
                              #   (red on top stops rising & starts falling -> flip to BUY, before any cross)
 DISCROSS_TURN_BARS = 2       # bars over which the leading line's OWN slope (rising/falling) is measured
+DISCROSS_CONFIRM_CONVERGE = False  # on a turn-flip, ALSO require the OTHER (bottom) line to turn TOWARD
+                                   #   the leader (converging) before flipping — red turns down AND green
+                                   #   turns up -> flip; green merely dips while red keeps falling -> hold
 
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
@@ -482,6 +485,7 @@ _EDITABLE = {
     "DISCROSS_ADX_MIN":       (float, lambda v: 0 <= v <= 100,            False),
     "DISCROSS_TURN_FLIP":     (bool,  lambda v: True,                     False),
     "DISCROSS_TURN_BARS":     (int,   lambda v: 1 <= v <= 20,             False),
+    "DISCROSS_CONFIRM_CONVERGE": (bool, lambda v: True,                   False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via
