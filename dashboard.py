@@ -771,7 +771,16 @@ function showStratDesc(){
   // with no data-cfgstrat are global and always shown.
   document.querySelectorAll('[data-cfgstrat]').forEach(el=>{
     const keys=(el.getAttribute('data-cfgstrat')||'').split(' ').filter(Boolean);
-    el.style.display = keys.includes(sel.value) ? '' : 'none';
+    const show = keys.includes(sel.value);
+    el.style.display = show ? '' : 'none';
+    // Some help texts sit OUTSIDE their label as a following <small class="cfgdesc">
+    // (the `...></label><small>` pattern). Those have no data-cfgstrat of their own,
+    // so hide/show them in lockstep with their field — otherwise another strategy's
+    // description leaks through while its input is correctly hidden.
+    const sib = el.nextElementSibling;
+    if(sib && sib.classList && sib.classList.contains('cfgdesc')){
+      sib.style.display = show ? '' : 'none';
+    }
   });
   // Pre-fill the universal override fields with the EFFECTIVE value for this strategy:
   // the override if one is set (>0), else the strategy's OWN default — so you always
