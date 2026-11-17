@@ -126,6 +126,15 @@ class Context:
         fn = getattr(self._mt5c, "recent_bars_at", None)
         return fn(self.symbol, timeframe, n) if fn else None
 
+    def live_bars_at(self, timeframe, n):
+        """The last `n` bars INCLUDING the still-forming bar (the LAST one REPAINTS
+        every tick) on an EXPLICIT timeframe, oldest->newest. For intrabar
+        chart-matching strategies that must react before a bar closes. None if the
+        source can't provide it (e.g. backtest / offline) — the caller should fall
+        back to bars_at() (completed bars) in that case."""
+        fn = getattr(self._mt5c, "live_bars_at", None)
+        return fn(self.symbol, timeframe, n) if fn else None
+
     def rsi_at(self, period, timeframe):
         """Wilder's RSI(`period`) on an EXPLICIT timeframe (0..100). ~<30 oversold,
         ~>70 overbought. For momentum/exhaustion filters. None if unavailable."""
@@ -436,6 +445,37 @@ class Strategy:
             sn = sn - sn / p + ndm
             gaps.append((sp / str_ * 100 - sn / str_ * 100) if str_ > 0 else 0.0)
         return gaps[-n:] if len(gaps) >= n else None
+
+    @staticmethod
+    def _dmi_gap_from_bars(bars, period=14):
+        """DI+/DI-/gap (Wilder-smoothed — the SAME maths as _dmi) computed over a
+        GIVEN list of OHLC bars (oldest->newest), returning (di_plus, di_minus, gap)
+        for the LAST bar in the list, or (None, None, None) if there aren't enough
+        bars. Pass LIVE bars (incl. the still-forming one) for an intrabar read that
+        matches the chart, or completed bars for a stable one. gap = DI+ - DI-
+        (>0 = green line on top = bullish control; the sign flips on a line cross).
+        Shared so a chart-faithful strategy can read 'which DI line is on top' on
+        whatever bar set it chooses."""
+        p = int(period)
+        if p < 2 or not bars or len(bars) < p * 2 + 2:
+            return (None, None, None)
+        str_ = sp = sn = 0.0
+        for i in range(1, len(bars)):
+            up = bars[i]["high"] - bars[i - 1]["high"]
+            dn = bars[i - 1]["low"] - bars[i]["low"]
+            pdm = up if (up > dn and up > 0) else 0.0
+            ndm = dn if (dn > up and dn > 0) else 0.0
+            tr = max(bars[i]["high"] - bars[i]["low"],
+                     abs(bars[i]["high"] - bars[i - 1]["close"]),
+                     abs(bars[i]["low"] - bars[i - 1]["close"]))
+            str_ = str_ - str_ / p + tr
+            sp = sp - sp / p + pdm
+            sn = sn - sn / p + ndm
+        if str_ <= 0:
+            return (0.0, 0.0, 0.0)
+        dip = sp / str_ * 100
+        dim = sn / str_ * 100
+        return (dip, dim, dip - dim)
 
     @staticmethod
     def _atr_from_bars(bars, period=14):

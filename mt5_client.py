@@ -198,6 +198,23 @@ def recent_bars_at(symbol, timeframe, n):
              "low": float(r["low"]), "close": float(r["close"])} for r in rates]
 
 
+def live_bars_at(symbol, timeframe, n):
+    """The last `n` bars INCLUDING the still-forming bar (MT5 index 0), oldest->
+    newest, each a dict(time, open, high, low, close). Unlike recent_bars_at (which
+    skips the forming bar), the LAST bar here REPAINTS on every tick — use this when
+    a strategy must react INTRABAR, exactly like a live chart indicator, instead of
+    waiting for the bar to close. None if unavailable. Additive helper; nothing else
+    calls it, so it cannot change any existing (completed-bar) behaviour."""
+    tf = _TIMEFRAMES.get(timeframe)
+    if tf is None:
+        return None
+    rates = mt5.copy_rates_from_pos(symbol, tf, 0, n)   # 0 = INCLUDE the forming bar
+    if rates is None or len(rates) < 1:
+        return None
+    return [{"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+             "low": float(r["low"]), "close": float(r["close"])} for r in rates]
+
+
 def rsi_at(symbol, period, timeframe):
     """Wilder's RSI(`period`) on an EXPLICIT timeframe, COMPLETED bars only. Returns
     0..100 or None. ~<30 = oversold (down-move exhausted), ~>70 = overbought.

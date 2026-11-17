@@ -417,6 +417,18 @@ PAGE = """
         <small class="cfgdesc">DI Trend Scalp only: only open a basket when ADX is above this (trending, not chop). Default 20. Set 0 to disable the ADX gate.</small></label>
       <label data-cfgstrat="di_trend_scalp">DI Scalp — slope lookback (bars) <input id="cfg_DISCALP_SLOPE_BARS" type="number" step="1" min="1" max="20"></label>
         <small class="cfgdesc">DI Trend Scalp only: how many bars the DI-gap SLOPE ("which line is rising") is measured over. The side flips when this slope turns over — on a flip the basket closes and REVERSES to scalp the new side. Smaller = flips faster (whippier); larger = smoother/slower. Default 3.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — timeframe <select id="cfg_DISCROSS_TF"><option>M1</option><option>M5</option><option>M15</option></select>
+        <small class="cfgdesc">DI Live Cross only: timeframe for the DMI DI lines. Read on the LIVE (forming) bar so it reacts intrabar like your chart. Default M5.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — DI period <input id="cfg_DISCROSS_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">DI Live Cross only: period of the DMI DI+/DI− lines. Default 14 (matches the charted indicator). Side = whichever line is on top; it flips the instant the lines cross.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — ADX filter <select id="cfg_DISCROSS_USE_ADX"><option value="false">OFF (flip on every cross)</option><option value="true">ON (only open when trending)</option></select>
+        <small class="cfgdesc">DI Live Cross only: OFF (default) = open/flip purely on the DI line cross. ON = only OPEN a new basket when ADX is above the minimum below (keeps it out of dead chop). The ADX filter gates OPENS only — a cross ALWAYS closes an open basket either way.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — ADX minimum <input id="cfg_DISCROSS_ADX_MIN" type="number" step="1" min="0" max="100"></label>
+        <small class="cfgdesc">DI Live Cross only: used only when the ADX filter above is ON — new baskets open only while ADX exceeds this. Default 20.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — flip on leading-line turn <select id="cfg_DISCROSS_TURN_FLIP"><option value="true">ON (flip when the on-top line peaks)</option><option value="false">OFF (flip only on a cross)</option></select>
+        <small class="cfgdesc">DI Live Cross only: ON (default) = also flip the moment the LEADING line (whichever is on top) reverses its own direction — red on top stops rising and starts falling → flip to BUY, BEFORE the lines cross. Catches the peak/trough early. OFF = flip only when the two lines actually cross (later, but steadier).</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — turn sensitivity (candles) <input id="cfg_DISCROSS_TURN_BARS" type="number" step="1" min="1" max="20"></label>
+        <small class="cfgdesc">DI Live Cross only: how many candles back the bot looks to tell if the leading line is going up or down, for the turn-flip above. FEWER candles = MORE sensitive (flips on the smallest wiggle); MORE candles = less sensitive (waits for a clearer peak/turn). Default 2.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -723,8 +735,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';

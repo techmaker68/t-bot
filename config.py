@@ -296,6 +296,16 @@ DISCALP_DI_PERIOD = 14      # DMI DI-line / ADX period
 DISCALP_ADX_MIN   = 20.0    # only trade when ADX > this (trending, not chop)
 DISCALP_SLOPE_BARS = 3      # bars over which the DI gap slope ("which line is rising") is measured
 
+# ---- DI Live Cross (DMI) — chart-faithful: side = which DI line is on top, read on
+#      the LIVE forming bar; flips on the RAW line cross (no lag, no slope). --------
+DISCROSS_TF        = "M5"    # timeframe for the DI lines (M1/M5/M15 — the supported set)
+DISCROSS_DI_PERIOD = 14      # DMI DI-line period (14 matches the charted indicator)
+DISCROSS_USE_ADX   = False   # optional: only OPEN a basket when ADX > DISCROSS_ADX_MIN (default OFF)
+DISCROSS_ADX_MIN   = 20.0    # ADX gate for OPENS only, used when DISCROSS_USE_ADX is on
+DISCROSS_TURN_FLIP = True    # also flip when the LEADING (on-top) DI line turns against the basket
+                             #   (red on top stops rising & starts falling -> flip to BUY, before any cross)
+DISCROSS_TURN_BARS = 2       # bars over which the leading line's OWN slope (rising/falling) is measured
+
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
 #   conviction; ONE position, 1.5xATR-capped stop, ride to the MA flip (no TP).
@@ -466,6 +476,12 @@ _EDITABLE = {
     "DISCALP_DI_PERIOD":      (int,   lambda v: 2 <= v <= 100,            False),
     "DISCALP_ADX_MIN":        (float, lambda v: 0 <= v <= 100,            False),
     "DISCALP_SLOPE_BARS":     (int,   lambda v: 1 <= v <= 20,             False),
+    "DISCROSS_TF":            (str,   lambda v: v in ("M1","M5","M15"),   False),
+    "DISCROSS_DI_PERIOD":     (int,   lambda v: 2 <= v <= 100,            False),
+    "DISCROSS_USE_ADX":       (bool,  lambda v: True,                     False),
+    "DISCROSS_ADX_MIN":       (float, lambda v: 0 <= v <= 100,            False),
+    "DISCROSS_TURN_FLIP":     (bool,  lambda v: True,                     False),
+    "DISCROSS_TURN_BARS":     (int,   lambda v: 1 <= v <= 20,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

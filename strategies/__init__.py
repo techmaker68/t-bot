@@ -40,6 +40,7 @@ from .martingale_grid import MartingaleGrid
 from .escalating_basket import EscalatingBasket
 from .ma200_retest import MA200Retest
 from .di_trend_scalp import DiTrendScalp
+from .di_cross_scalp import DiCrossScalp
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -71,6 +72,7 @@ _STRATEGY_CLASSES = {
     EscalatingBasket.key: EscalatingBasket,
     MA200Retest.key: MA200Retest,
     DiTrendScalp.key: DiTrendScalp,
+    DiCrossScalp.key: DiCrossScalp,
 }
 
 
