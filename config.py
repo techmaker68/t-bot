@@ -346,6 +346,13 @@ DIFLAT_MAX_PER_RUN = 1       # max BASKETS per rising-momentum run (per flat leg
                              #   starts (best in testing); 2 = allow two; 0 = unlimited. A basket still
                              #   stacks its own legs (3-6); this caps the NUMBER of baskets, not legs.
 
+# ---- DI Live Cross Recovery: morning session window, in PAKISTAN time (PKT = UTC+5) ----
+#   The RISK control for the hedge-recovery. Only OPEN baskets inside the window, and
+#   FORCE-FLAT (close everything, win or lose) once DIREC_FLAT_HOUR arrives so nothing is
+#   carried into the risky afternoon/news. Tested best 8am->2pm PKT (bounds the drawdown).
+DIREC_START_HOUR = 8         # PKT hour to START opening baskets (0-23). 8 = 8am PKT.
+DIREC_FLAT_HOUR  = 14        # PKT hour to FORCE-FLAT and stop for the day (1-24). 14 = 2pm PKT; 24 = never.
+
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
 #   conviction; ONE position, 1.5xATR-capped stop, ride to the MA flip (no TP).
@@ -535,6 +542,8 @@ _EDITABLE = {
     "DIFLAT_USE_ADX":         (bool,  lambda v: True,                     False),
     "DIFLAT_ADX_MIN":         (float, lambda v: 0 <= v <= 100,            False),
     "DIFLAT_MAX_PER_RUN":     (int,   lambda v: 0 <= v <= 20,             False),
+    "DIREC_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
+    "DIREC_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

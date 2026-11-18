@@ -42,6 +42,7 @@ from .ma200_retest import MA200Retest
 from .di_trend_scalp import DiTrendScalp
 from .di_cross_scalp import DiCrossScalp
 from .di_cross_flat import DiCrossFlat
+from .di_cross_recovery import DiCrossRecovery
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -75,6 +76,7 @@ _STRATEGY_CLASSES = {
     DiTrendScalp.key: DiTrendScalp,
     DiCrossScalp.key: DiCrossScalp,
     DiCrossFlat.key: DiCrossFlat,
+    DiCrossRecovery.key: DiCrossRecovery,
 }
 
 
