@@ -308,6 +308,43 @@ DISCROSS_TURN_BARS = 2       # bars over which the leading line's OWN slope (ris
 DISCROSS_CONFIRM_CONVERGE = False  # on a turn-flip, ALSO require the OTHER (bottom) line to turn TOWARD
                                    #   the leader (converging) before flipping — red turns down AND green
                                    #   turns up -> flip; green merely dips while red keeps falling -> hold
+DISCROSS_CAUTION_TRIM = False # DE-RISK an UNCONFIRMED turn: when the leading (on-top) line rolls over
+                              #   AGAINST the open basket but the other line is NOT yet converging (same
+                              #   state that HOLDS under converge), cap the basket to DISCROSS_CAUTION_LEGS
+                              #   legs — stop stacking more size into a possibly-building reversal. It does
+                              #   not close existing legs (engine closes whole baskets); it freezes growth.
+DISCROSS_CAUTION_LEGS = 2    # max legs to allow while in that caution window (1..max_trades)
+DISCROSS_FLAT_ON_TURN = False # MOMENTUM GATE (alt to flip): only hold a basket while the DOMINANT DI
+                              #   line is RISING. When the leading line turns DOWN, CLOSE and go FLAT —
+                              #   do NOT flip to the other side. Stay flat (no new baskets) until a DI
+                              #   line is rising again, then trade THAT side (green rising=BUY, red=SELL).
+                              #   ON overrides turn-flip/converge/cooldown. The idea: sit out the choppy
+                              #   turning zones instead of flip-flopping through them.
+DISCROSS_REOPEN_COOLDOWN = 0 # DE-CHURN: seconds to WAIT after ANY basket closes (target/flip/flat/stop)
+                             #   before opening a NEW basket. 0 = reopen immediately (default). Attacks the
+                             #   open->+$2 target->instant-reopen cycle that generates most of the churn.
+DISCROSS_FLIP_COOLDOWN = 0   # DE-WHIPSAW: seconds the OPPOSITE (flip) signal must hold CONTINUOUSLY
+                             #   on the live forming bar before the basket actually flips. 0 = off
+                             #   (flip the instant it appears — pure repaint, whipsaws). A wiggle that
+                             #   reverts before N sec resets the timer, so only a sustained turn flips.
+                             #   While a flip is pending the basket FREEZES (no new legs; target/stop
+                             #   still exit). Only bites on the live 1-sec loop; on M5 bars it's coarse.
+
+# ---- DI Live Cross FLAT (DMI) : dedicated momentum-gate strategy (di_cross_flat) ----
+#   The FLAT-mode variant promoted to its own strategy (best DMI config in tick-replay):
+#   only HOLD a basket while the DOMINANT DI line is RISING; on a turn, CLOSE to flat (no
+#   flip) and wait for a line to rise again. Pair with the engine's DAILY_PROFIT_TARGET +
+#   DAILY_LOSS_LIMIT to bound the day. Own knobs so it never clashes with DI Live Cross.
+DIFLAT_TF          = "M15"   # DMI timeframe (M1/M5/M15); M15 tested best (least whipsaw)
+DIFLAT_DI_PERIOD   = 14      # DMI DI-line period (14 = charted indicator)
+DIFLAT_TURN_BARS   = 2       # candles over which the dominant line's own slope is measured (sensitivity)
+DIFLAT_REOPEN_COOLDOWN = 0   # seconds to wait after a basket closes before opening the next (0 = off)
+DIFLAT_USE_ADX     = False   # optional: only OPEN a basket while ADX > DIFLAT_ADX_MIN (default off)
+DIFLAT_ADX_MIN     = 20.0    # ADX gate for OPENS only, when DIFLAT_USE_ADX is on
+DIFLAT_MAX_PER_RUN = 1       # max BASKETS per rising-momentum run (per flat leg). 1 = take one basket
+                             #   per rising phase then stay flat until the line turns and a NEW rise
+                             #   starts (best in testing); 2 = allow two; 0 = unlimited. A basket still
+                             #   stacks its own legs (3-6); this caps the NUMBER of baskets, not legs.
 
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
@@ -486,6 +523,18 @@ _EDITABLE = {
     "DISCROSS_TURN_FLIP":     (bool,  lambda v: True,                     False),
     "DISCROSS_TURN_BARS":     (int,   lambda v: 1 <= v <= 20,             False),
     "DISCROSS_CONFIRM_CONVERGE": (bool, lambda v: True,                   False),
+    "DISCROSS_CAUTION_TRIM":  (bool,  lambda v: True,                     False),
+    "DISCROSS_CAUTION_LEGS":  (int,   lambda v: 1 <= v <= 20,             False),
+    "DISCROSS_FLAT_ON_TURN":  (bool,  lambda v: True,                     False),
+    "DISCROSS_REOPEN_COOLDOWN": (int, lambda v: 0 <= v <= 3600,           False),
+    "DISCROSS_FLIP_COOLDOWN": (int,   lambda v: 0 <= v <= 3600,           False),
+    "DIFLAT_TF":              (str,   lambda v: v in ("M1","M5","M15"),   False),
+    "DIFLAT_DI_PERIOD":       (int,   lambda v: 2 <= v <= 100,            False),
+    "DIFLAT_TURN_BARS":       (int,   lambda v: 1 <= v <= 20,             False),
+    "DIFLAT_REOPEN_COOLDOWN": (int,   lambda v: 0 <= v <= 3600,           False),
+    "DIFLAT_USE_ADX":         (bool,  lambda v: True,                     False),
+    "DIFLAT_ADX_MIN":         (float, lambda v: 0 <= v <= 100,            False),
+    "DIFLAT_MAX_PER_RUN":     (int,   lambda v: 0 <= v <= 20,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

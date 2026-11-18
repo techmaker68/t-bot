@@ -41,6 +41,7 @@ from .escalating_basket import EscalatingBasket
 from .ma200_retest import MA200Retest
 from .di_trend_scalp import DiTrendScalp
 from .di_cross_scalp import DiCrossScalp
+from .di_cross_flat import DiCrossFlat
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -73,6 +74,7 @@ _STRATEGY_CLASSES = {
     MA200Retest.key: MA200Retest,
     DiTrendScalp.key: DiTrendScalp,
     DiCrossScalp.key: DiCrossScalp,
+    DiCrossFlat.key: DiCrossFlat,
 }
 
 
