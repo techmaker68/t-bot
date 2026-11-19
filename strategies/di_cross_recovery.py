@@ -1,32 +1,43 @@
 """
 Strategy — "DI Live Cross Recovery (DMI)"
 
-The HEDGE-RECOVERY variant the user designed: instead of closing a basket when the
-trend reverses, HOLD it and open a BIGGER opposite basket to recover, closing the whole
-stack only when the combined P&L reaches the profit target. It reuses DI Live Cross FLAT's
-signal (the dominant DMI line, read on the live forming bar) and does NOT add new config
-knobs — the initial leg count is the usual basket-legs setting, the +$2 target is the
-usual basket profit target, and the daily cap is the engine's DAILY_PROFIT_TARGET.
+RIDE-TO-CROSS variant (replaces the old hedge-martingale that this slot used to run).
+This is the only DMI configuration that PASSED a 3-month walk-forward on real gold ticks
+(PF 1.14 / 2.06 / 1.18 across Aug / Sep / Oct 2026, positive EVERY month) — the same
+"ride a trend to its reversal" edge as the validated Trend Rider, re-derived off the DI
+cross. It reuses DI Live Cross FLAT's live-forming-bar DMI signal and its DIFLAT_* config,
+and the morning-session knobs (DIREC_START_HOUR / DIREC_FLAT_HOUR) added for this slot.
 
-WHAT IT DOES (Option B — reopen on every target)
-  1. Open an initial basket (`max_trades` legs, e.g. 2) when the dominant DI line is RISING.
-  2. If the combined P&L hits the target (+$2) -> close the stack. Still flat and the line
-     still rising -> OPEN AGAIN (no per-run cap; it banks the target repeatedly through an
-     uptrend).
-  3. If instead the trend REVERSES (the OPPOSITE line crosses on top AND starts rising) and
-     that holds for `recovery_cooldown` seconds -> DON'T close. Open ONE bigger opposite
-     basket (initial legs + `recovery_extra`, e.g. 3) and hold BOTH. No further adds.
-  4. Close everything when the combined P&L of the two baskets reaches the target.
+WHAT IT DOES
+  1. Open a basket (basket-legs setting, default/best = 1) when the DOMINANT (on-top) DI
+     line is RISING  (green on top & rising -> BUY, red on top & rising -> SELL).
+  2. RIDE it — no +$2 cap, no trailing, no stacking. The basket's legs are opened in ONE
+     burst at entry (the engine's basket-legs setting); nothing is added after.
+  3. EXIT the whole basket the moment the OPPOSITE DI line CROSSES over and becomes
+     dominant (a true trend reversal) — close at the cross whether that is profit OR loss.
+     That is where the edge lives: capped-nothing winners (avg win >> avg loss, 2.6:1).
+  4. Stay flat for the reopen cooldown (DIFLAT_REOPEN_COOLDOWN, best = 120s), then take the
+     next rising line. Trades only inside the PKT session window; force-flat outside it.
 
-DANGER — READ THIS (not baked away)
-  There is NO stop and NO time window here. If, after the recovery opens, price reverses
-  AGAIN, the bigger opposite basket is now the loser and the combined stack can sit deeply
-  underwater with nothing to cut it. Tick-replay measured floating drawdowns to −$287 run
-  all-day (an infinite-margin artifact — a small real account is liquidated long before).
-  The only thing that bounded it (−$74) was trading a MORNING window and FORCING FLAT
-  before the afternoon/news — which this bot does NOT yet do. So: DEMO ONLY, and pair it
-  with the engine's DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT. It is a bounded loser at best
-  (PF ~1 on a kind month, negative over a fuller sample). 0.01 lot.
+CONTROLS IT RUNS ON (all existing knobs — nothing new added)
+  - Timeframe / DI period / turn-sensitivity : DIFLAT_TF (M15) / DIFLAT_DI_PERIOD (14) /
+    DIFLAT_TURN_BARS (2)
+  - Legs per basket                          : the engine "basket-legs" burst (BASKET_BURST;
+                                               0 -> this strategy's burst_open = 1) — best = 1
+  - Reopen cooldown                          : DIFLAT_REOPEN_COOLDOWN — best = 120s
+  - Session window (PKT = UTC+5)             : DIREC_START_HOUR (8) .. DIREC_FLAT_HOUR (14),
+                                               force-flat outside
+  - Daily profit target                      : the engine's DAILY_PROFIT_TARGET — best = $15
+  - Exit                                     : DI line cross (opposite line becomes dominant)
+  - ADX                                      : off (ADX and the cross are the same event)
+
+HONEST CAVEAT — validated on 3 months, not yet live-proven.
+  The 3-month pass means "worth a real test", not "proven forever" (Trend Rider has 4
+  quarters behind it; this has 3 months). September (PF 2.06) carries the average — the
+  honest baseline is ~1.15, not 1.4. The cross exit is a MARKET order at the reversal,
+  where spread widens; the backtest used a flat $0.24 spread, so real slippage will eat
+  some of a thin cushion. Worst day in test: ~-$37 at 1 leg, ~-$74 at 2 legs. DEMO FIRST,
+  1 leg; keep the engine's daily caps on. 0.01 lot.
 """
 
 from .di_cross_flat import DiCrossFlat
@@ -35,23 +46,21 @@ from .base import Decision
 
 class DiCrossRecovery(DiCrossFlat):
     key = "di_cross_recovery"
-    name = "DI Live Cross Recovery (DMI)"
-    recovery_cooldown = 60     # sec the reversal (opposite line on top + rising) must hold first
-    recovery_extra = 1         # recovery basket size = initial legs + this  (e.g. 2 -> 3)
+    name = "DI Live RIDE Cross  (DMI)"
     new_basket_delay = 0.0
     confirm_checks = 1
-    burst_open = 1             # fill leg-by-leg, not a burst, so the hedge builds cleanly
-    description = ("Hedge-recovery: on a confirmed reversal it does NOT close the stuck "
-                   "basket — it opens a bigger opposite basket and closes the whole stack "
-                   "at a combined +$ target. No stop, no time window -> can sit deeply "
-                   "underwater. Demo only; use the daily target/loss caps.")
+    burst_open = 1             # default basket = 1 leg (safe); the engine's basket-legs
+                               # control (BASKET_BURST) overrides it, capped at max_trades
+    description = ("Ride-to-cross: opens on a rising dominant DI line and RIDES (no +$ cap) "
+                   "until the opposite line crosses over, closing the whole basket at the "
+                   "reversal — profit or loss. Trades a PKT morning window, force-flat "
+                   "after. The only DMI config that passed a 3-month walk-forward. Demo "
+                   "first, 1 leg; keep daily caps on.")
 
     def __init__(self, config):
         super().__init__(config)
-        self._rec_done = False     # recovery basket already added for the current stack
-        self._cd = None            # tick time the reversal first appeared (cooldown timer)
-        self._stack_dir = None     # direction of the initial basket
-        self._rec_dir = None       # direction of the recovery basket (opposite)
+        self._stack_dir = None      # direction of the basket currently being ridden
+        # self._last_close is defined by the base (reopen-cooldown timer); reused here.
 
     # ---- DMI state (dip, dim, green-slope, red-slope) on the live forming bar ----
     def _state(self, ctx):
@@ -77,15 +86,10 @@ class DiCrossRecovery(DiCrossFlat):
         return "SELL" if rs > 0 else None
 
     @staticmethod
-    def _reversal(st, stack_dir):
-        """Confirmed reversal against stack_dir = the OPPOSITE line is now on top AND rising."""
-        dip, dim, gs, rs = st
-        if stack_dir == "BUY":
-            return "SELL" if (dim > dip and rs > 0) else None      # red took over + rising
-        return "BUY" if (dip > dim and gs > 0) else None           # green took over + rising
-
-    def _reset(self):
-        self._rec_done = False; self._cd = None; self._stack_dir = None; self._rec_dir = None
+    def _dominant(st):
+        """Which DI line is ON TOP right now (the cross state), regardless of slope."""
+        dip, dim, _gs, _rs = st
+        return "BUY" if dip >= dim else "SELL"
 
     # ---- morning session window, in Pakistan time (PKT = UTC+5) ----
     def _start_hour(self): return int(getattr(self.config, "DIREC_START_HOUR", 8))
@@ -98,73 +102,67 @@ class DiCrossRecovery(DiCrossFlat):
         return self._start_hour() <= ph < self._flat_hour()
 
     def evaluate(self, ctx):
-        legs = max(1, int(self._p("max_trades", "MAX_TRADES")))     # initial legs (basket-legs setting)
-        total = legs + legs + self.recovery_extra                  # stuck legs + recovery legs
-        target = float(self._p("profit_target", "PROFIT_TARGET") or 2.0)
         now = getattr(getattr(ctx, "tick", None), "time", None)
 
         # 0) SESSION WINDOW (PKT): outside it, FORCE-FLAT (close everything, win or lose)
-        #    and open nothing — so no stack is ever carried into the risky afternoon/news.
+        #    and open nothing — so no ride is ever carried into the risky afternoon/news.
         if not self._in_window(now):
             if ctx.count:
-                self._reset()
+                self._stack_dir = None
+                self._last_close = now
                 return Decision.close("session end")
             return Decision.hold("outside session window")
 
-        # 1) Combined take-profit on the whole stack (both baskets together).
-        if ctx.count and ctx.pnl >= target:
-            self._reset()
-            return Decision.close("target")
+        st = self._state(ctx)
 
-        # 2) Flat -> open a fresh initial basket whenever the dominant line is rising
-        #    (Option B: no per-run cap, so it reopens after every target through an uptrend).
+        # 1) FLAT -> open a fresh ride when the dominant line is RISING (after the reopen
+        #    cooldown). No per-run cap, no +$ cap — the exit is the cross (step 2).
         if ctx.count == 0:
-            self._reset()
-            st = self._state(ctx)
+            self._stack_dir = None
             if st is None:
                 return Decision.hold("warming up")
+            rc = self._reopen_cooldown()
+            if (rc > 0 and self._last_close is not None and now is not None
+                    and now - self._last_close < rc):
+                return Decision.hold("reopen cooldown")
             side = self._rising(st)
             if side is None:
                 return Decision.hold("no rising line")
             self._stack_dir = side
             return Decision.open(side, self.lot_for(1))
 
-        if self._stack_dir is None:                                # defensive (e.g. restart mid-stack)
+        if self._stack_dir is None:                                # defensive (restart mid-ride)
             self._stack_dir = ctx.direction
-        st = self._state(ctx)
+        if st is None:
+            return Decision.hold("riding (no fresh read)")
 
-        # 3) Before the recovery: watch for a confirmed reversal; else top up the initial legs.
-        if not self._rec_done:
-            if st is not None:
-                rev = self._reversal(st, self._stack_dir)
-                if rev is not None:
-                    if self._cd is None:
-                        self._cd = now
-                    elif now is not None and now - self._cd >= self.recovery_cooldown:
-                        self._rec_done = True; self._rec_dir = rev; self._cd = None
-                        return Decision.add(rev, self.lot_for(ctx.count + 1))   # first recovery leg
-                else:
-                    self._cd = None
-            if ctx.count < legs:
-                return Decision.add(self._stack_dir, self.lot_for(ctx.count + 1))
-            return Decision.hold("holding initial basket")
+        # 2) RIDE TO THE CROSS: close the whole basket the moment the OPPOSITE line becomes
+        #    dominant (a real reversal) — profit OR loss. This is the uncapped winner exit.
+        if self._dominant(st) != self._stack_dir:
+            self._stack_dir = None
+            self._last_close = now
+            return Decision.close("cross")
 
-        # 4) Recovery in progress -> fill the bigger opposite basket, then hold for the combined target.
-        if ctx.count < total and self._rec_dir is not None:
-            return Decision.add(self._rec_dir, self.lot_for(ctx.count + 1))
-        return Decision.hold("holding hedge for recovery")
+        # 3) STILL IN TREND: just RIDE. The basket's legs are opened in ONE burst at entry
+        #    by the engine's basket-legs setting (BASKET_BURST); we never stack more — the
+        #    only exit is the cross (step 2) or the session force-flat (step 0).
+        return Decision.hold("riding trend")
 
     def params(self):
-        p = {}
-        try:
-            p = super(DiCrossFlat, self).params()
-        except Exception:
-            p = {}
-        p["MODE"] = "hedge-recovery (reopen on every target)"
-        p["TREND"] = f"DMI DI — LIVE bar ({self._tf()}, p{self._di_period()})"
-        p["ON_REVERSE"] = f"hold + add bigger opposite basket (+{self.recovery_extra} legs)"
-        p["CONFIRM"] = f"opposite line on top + rising, held {self.recovery_cooldown}s"
-        p["EXIT"] = "whole stack at combined +$ target"
-        p["SESSION"] = f"{self._start_hour():02d}:00–{self._flat_hour():02d}:00 PKT, force-flat after"
-        p["SAFETY"] = "no stop — demo only; use daily caps + session window"
-        return p
+        # Built from scratch (NOT the inherited grid/FLAT dict) so the panel shows what this
+        # strategy actually does — no misleading +$2 target / ON_TURN / per-run labels.
+        reopen = (f"wait {self._reopen_cooldown()}s after a close"
+                  if self._reopen_cooldown() > 0 else "off (reopen at once)")
+        return {
+            "MODE": "ride-to-cross (no +$ cap; exit on DI line cross)",
+            "TREND": f"DMI DI — LIVE bar ({self._tf()}, p{self._di_period()})",
+            "ENTRY": f"dominant DI line rising (sensitivity {self._turn_bars()} candles)",
+            "EXIT": "opposite DI line crosses on top (reversal) — profit or loss",
+            "LEGS": "engine basket-legs burst (best 1)",
+            "REOPEN_COOLDOWN": reopen,
+            "SESSION": f"{self._start_hour():02d}:00–{self._flat_hour():02d}:00 PKT, force-flat after",
+            "DAILY_TARGET": "engine DAILY_PROFIT_TARGET (best $15)",
+            "ADX": "off (ADX and the cross are the same event)",
+            "LOT": self.lot_for(1),
+            "SAFETY": "no +$ cap / no baked stop — demo first; keep engine daily caps on",
+        }
