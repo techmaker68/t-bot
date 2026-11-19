@@ -447,7 +447,7 @@ PAGE = """
         <small class="cfgdesc">DI Live Cross FLAT only — DMI DI-line period (14 matches the charted indicator).</small>
       <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — turn sensitivity (candles) <input id="cfg_DIFLAT_TURN_BARS" type="number" step="1" min="1" max="20"></label>
         <small class="cfgdesc">DI Live Cross FLAT only — candles over which the dominant line's slope is judged rising/falling. FEWER = more sensitive (closes to flat on the smallest dip); MORE = steadier (waits for a clearer turn). Default 2.</small>
-      <label data-cfgstrat="di_cross_flat">DI Cross FLAT — reopen cooldown (seconds) <input id="cfg_DIFLAT_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600"></label>
+      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — reopen cooldown (seconds) <input id="cfg_DIFLAT_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600"></label>
         <small class="cfgdesc">DI Live Cross FLAT only — wait this many seconds after a basket closes before opening the next. 0 = reopen at once (default; tested best when paired with a daily profit target). Higher = fewer baskets.</small>
       <label data-cfgstrat="di_cross_flat">DI Cross FLAT — ADX filter <select id="cfg_DIFLAT_USE_ADX"><option value="false">OFF (trade whenever a line is rising)</option><option value="true">ON (only open when ADX is high)</option></select>
         <small class="cfgdesc">DI Live Cross FLAT only — OFF (default) opens whenever the dominant line is rising. ON only opens a new basket while ADX exceeds the minimum below (keeps it out of dead chop). Gates OPENS only.</small></label>
