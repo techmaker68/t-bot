@@ -353,6 +353,18 @@ DIFLAT_MAX_PER_RUN = 1       # max BASKETS per rising-momentum run (per flat leg
 DIREC_START_HOUR = 8         # PKT hour to START opening baskets (0-23). 8 = 8am PKT.
 DIREC_FLAT_HOUR  = 14        # PKT hour to FORCE-FLAT and stop for the day (1-24). 14 = 2pm PKT; 24 = never.
 
+# ---- Mamba 1-min Breakout (mamba_breakout only) ----
+#   5m trend bias + 1m prior-K breakout entry, tight ATR stop, selectable exit.
+#   Mechanized retail scalper; tick-replay = breakeven ceiling (PF ~1.0-1.05). Demo only.
+MAMBA_EXIT_MODE = "both"     # 'rr' = RR target only, 'ride' = opposite-breakout only,
+                             # 'both' = whichever comes first (RR target OR opposite breakout).
+MAMBA_RR        = 4.0        # target = this x stop distance (used in 'rr' and 'both').
+MAMBA_K         = 15         # 1m breakout lookback (bars): close must clear the prior-K high/low.
+MAMBA_STOP_ATR  = 1.5        # tight stop = this x ATR(14) on the 1m entry timeframe.
+MAMBA_START_HOUR = 8         # PKT hour to START taking entries (0-23). 8 = 8am PKT (London).
+MAMBA_FLAT_HOUR  = 14        # PKT hour to FORCE-FLAT and stop (1-24). 14 = 2pm PKT; 0/24 = all hours.
+                             # The 8-2pm PKT (London) window lifts PF from ~1.0 (all hours) to ~1.3.
+
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
 #   conviction; ONE position, 1.5xATR-capped stop, ride to the MA flip (no TP).
@@ -544,6 +556,12 @@ _EDITABLE = {
     "DIFLAT_MAX_PER_RUN":     (int,   lambda v: 0 <= v <= 20,             False),
     "DIREC_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
     "DIREC_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
+    "MAMBA_EXIT_MODE":        (str,   lambda v: v in ("rr","ride","both"), False),
+    "MAMBA_RR":               (float, lambda v: 0.5 <= v <= 20,           False),
+    "MAMBA_K":                (int,   lambda v: 3 <= v <= 60,             False),
+    "MAMBA_STOP_ATR":         (float, lambda v: 0.1 <= v <= 10,           False),
+    "MAMBA_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
+    "MAMBA_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

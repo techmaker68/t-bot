@@ -43,6 +43,7 @@ from .di_trend_scalp import DiTrendScalp
 from .di_cross_scalp import DiCrossScalp
 from .di_cross_flat import DiCrossFlat
 from .di_cross_recovery import DiCrossRecovery
+from .mamba_breakout import MambaBreakout
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -77,6 +78,7 @@ _STRATEGY_CLASSES = {
     DiCrossScalp.key: DiCrossScalp,
     DiCrossFlat.key: DiCrossFlat,
     DiCrossRecovery.key: DiCrossRecovery,
+    MambaBreakout.key: MambaBreakout,
 }
 
 
