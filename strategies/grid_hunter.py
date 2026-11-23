@@ -1,29 +1,33 @@
 """
-Strategy — "Grid Hunter (dual-direction grid)"
+Strategy — "Grid Hunter (dual grid — DEMO ONLY)"
 
-A faithful replica of the "Gold Hunter V9 / Finance Scalper Bot V1" MT5 EA — a dual-direction
-fixed-lot averaging grid. Built so it can be studied and (later) bounded in THIS framework.
+A behavioral replica of the "Gold Hunter V9 / Finance Scalper Bot V1" MT5 EA, calibrated
+from 1,379 of its REAL live trades (pulled from the demo account). It is a dual-direction
+fixed-lot averaging grid with a TINY combined take-profit, which is why it churns fast and
+banks steadily in a range — and blows up on a trend.
 
-!!! DANGER — THIS IS AN ACCOUNT-KILLER. DEMO/STUDY ONLY. !!!
-  It banks tiny capped wins by holding an UNBOUNDED averaged loser with NO stop. Tick-replay
-  on real gold: a normal trending day margin-calls a $150 account (Aug 7 in <7h; Oct 6 in the
-  Oct backtest). It "makes money" only until the first real trend, then gives back everything
-  plus the deposit. The user's own live account shows 40+ stop-outs from this exact genus.
-  Run it ONLY on demo / DRY-RUN, and ONLY to study it.
+!!! DANGER — ACCOUNT-KILLER. DEMO / DRY-RUN ONLY. !!!
+  Real-trade decode: in a falling market it fired ~1,376 sells (each banking ~$0.1-0.4) while
+  the buy side sat underwater; it hit "No money" (margin call) within 30s on earlier settings.
+  Banks on chop, wipes the account (plus the deposit) on the first sustained trend. No stop.
 
-HOW IT WORKS (matches the EA)
-  1. Open a 0.01 BUY and a 0.01 SELL (a straddle) — two independent baskets.
-  2. GRID-ADD: every GRIDH_STEP ($10.2) the price moves AGAINST a basket, add 0.01 in that
-     direction (buy basket averages DOWN, sell basket averages UP), up to GRIDH_MAX_ORDERS (99).
-  3. TAKE-PROFIT: when a basket's COMBINED floating profit reaches +GRIDH_TP ($4.2), close that
-     whole side and re-seed it. (Each side is closed independently via close_many.)
-  Fixed 0.01 lot (no martingale). No stop, no time filter — exactly like the EA at default.
+INPUTS (named to match the EA so you can plug in the same values)
+  Lot_start                 (GRIDH_LOT_START)   0.01
+  Lot_multiplier            (GRIDH_LOT_MULT)    1.0   (>1 = martingale lot per leg)
+  Take_profit_combined_pips (GRIDH_TP_PIPS)     420   (combined profit per side to close it)
+  Pip_step_in_pips          (GRIDH_STEP_PIPS)   1020  (adverse move before adding a leg)
+  Max_orders                (GRIDH_MAX_ORDERS)  10    (per side)
+  Pip value (price/pip)     (GRIDH_PIP_VALUE)   0.001 (3-digit XAUUSDm; 420pip=$0.42, 1020=$1.02)
 
-KNOBS FOR BOUNDING IT LATER (defaults = the raw EA)
-  GRIDH_BASKET_STOP (<0, 0=off): cut a side when its combined loss hits this $ (adds a stop).
-  GRIDH_START_HOUR / GRIDH_FLAT_HOUR (0/24 = off): PKT session window + force-flat.
-  NOTE: in testing, every such bound REMOVES the fake returns and reveals PF ~0.7 — a grid's
-  profit mechanism IS its risk mechanism. See xau-bot-findings. Requires config.BASKET_BURST=0.
+HOW IT TRADES (matches the EA)
+  Straddle a BUY + SELL grid. Each side: add a 0.01 leg every Pip_step adverse move (buy side
+  averages down, sell side up), up to Max_orders, NO stop. Close a side when its COMBINED
+  profit reaches Take_profit_combined, then re-seed it. With pip=0.001 the TP is ~$0.42, so a
+  side closes on the slightest favorable move -> fast churn (what you saw live).
+
+KNOBS TO BOUND IT LATER (defaults = raw EA)
+  GRIDH_BASKET_STOP (<0, 0=off) cut a side at this $ loss. GRIDH_START_HOUR/FLAT_HOUR PKT window.
+  Bounding it removes the fake returns (PF ~0.7). Requires config.BASKET_BURST=0.
 """
 
 from .grid_basket_scalp import GridBasketScalp
@@ -33,32 +37,40 @@ from .base import Decision
 class GridHunter(GridBasketScalp):
     key = "grid_hunter"
     name = "Grid Hunter (dual grid — DEMO ONLY)"
-    max_trades = 99
+    max_trades = 500
     burst_open = 0
-    base_lot = None            # None -> config.LOT (0.01)
-    basket_stop = -1e9         # engine basket-stop off by default (manage our own optional stop)
-    description = ("ACCOUNT-KILLER replica of the Gold Hunter V9 / Finance Scalper Bot V1 grid: "
-                   "dual-direction fixed-lot averaging grid, +$4.2 per-side take-profit, $10.2 "
-                   "step, up to 99 orders, NO stop. Blows up a small account on the first trend. "
-                   "DEMO/STUDY ONLY — never real money.")
+    base_lot = None
+    basket_stop = -1e9
+    description = ("ACCOUNT-KILLER replica of Gold Hunter V9 / Finance Scalper Bot V1: dual "
+                   "fixed-lot averaging grid with a tiny combined take-profit (fast churn), no "
+                   "stop. Banks on chop, blows up on a trend. DEMO/STUDY ONLY — never real money.")
 
-    def _step(self):      return abs(float(getattr(self.config, "GRIDH_STEP", 10.2) or 10.2))
-    def _tp(self):        return abs(float(getattr(self.config, "GRIDH_TP", 4.2) or 4.2))
-    def _maxord(self):    return max(1, int(getattr(self.config, "GRIDH_MAX_ORDERS", 99) or 99))
-    def _side_stop(self): return float(getattr(self.config, "GRIDH_BASKET_STOP", 0) or 0)   # <0 = cut a side at this $ loss
-    def _start_hour(self):return int(getattr(self.config, "GRIDH_START_HOUR", 0))
-    def _flat_hour(self): return int(getattr(self.config, "GRIDH_FLAT_HOUR", 24))
+    # ---- EA-named inputs ----
+    def _lot_start(self):  return abs(float(getattr(self.config, "GRIDH_LOT_START", 0.01) or 0.01))
+    def _lot_mult(self):   return max(1.0, float(getattr(self.config, "GRIDH_LOT_MULT", 1.0) or 1.0))
+    def _tp_pips(self):    return abs(float(getattr(self.config, "GRIDH_TP_PIPS", 420) or 420))
+    def _step_pips(self):  return abs(float(getattr(self.config, "GRIDH_STEP_PIPS", 1020) or 1020))
+    def _maxord(self):     return max(1, int(getattr(self.config, "GRIDH_MAX_ORDERS", 10) or 10))
+    def _pipv(self):       return abs(float(getattr(self.config, "GRIDH_PIP_VALUE", 0.001) or 0.001))
+    # bounding knobs
+    def _side_stop(self):  return float(getattr(self.config, "GRIDH_BASKET_STOP", 0) or 0)
+    def _start_hour(self): return int(getattr(self.config, "GRIDH_START_HOUR", 0))
+    def _flat_hour(self):  return int(getattr(self.config, "GRIDH_FLAT_HOUR", 24))
+
+    def _step(self):  return self._step_pips() * self._pipv()           # price distance between legs
+    def _tp(self):    return self._tp_pips() * self._pipv()             # $ combined per side (0.01 lot)
+    def _leg_lot(self, n):                                              # martingale lot for the n-th leg
+        return round(self._lot_start() * (self._lot_mult() ** max(0, n - 1)), 2)
 
     def _in_window(self, now):
         s = self._start_hour(); e = self._flat_hour()
-        if s <= 0 and e >= 24 or now is None:
+        if (s <= 0 and e >= 24) or now is None:
             return True
         ph = ((int(now) // 3600) + 5) % 24
         return s <= ph < e
 
     def evaluate(self, ctx):
         now = getattr(getattr(ctx, "tick", None), "time", None)
-        # optional session window: outside it, force-flat everything
         if not self._in_window(now):
             if ctx.count:
                 return Decision.close("session end")
@@ -70,42 +82,42 @@ class GridHunter(GridBasketScalp):
         sp = sum(p.profit for p in sells)
         tp = self._tp(); step = self._step(); mx = self._maxord(); sstop = self._side_stop()
 
-        # 1) take-profit: close a side whose COMBINED profit reached +TP
+        # 1) combined take-profit per side -> close the whole side
         if buys and bp >= tp:
             return Decision.close_many([p.ticket for p in buys])
         if sells and sp >= tp:
             return Decision.close_many([p.ticket for p in sells])
-        # 1b) OPTIONAL per-side stop (off by default; the "bound it later" knob)
+        # 1b) OPTIONAL per-side stop (off by default)
         if sstop < 0 and buys and bp <= sstop:
             return Decision.close_many([p.ticket for p in buys])
         if sstop < 0 and sells and sp <= sstop:
             return Decision.close_many([p.ticket for p in sells])
 
-        # 2) seed the straddle (first position via OPEN, then the missing side via ADD)
+        # 2) seed the straddle
         if ctx.count == 0:
-            return Decision.open("BUY")
+            return Decision.open("BUY", self._leg_lot(1))
         if not buys:
-            return Decision.add("BUY")
+            return Decision.add("BUY", self._leg_lot(1))
         if not sells:
-            return Decision.add("SELL")
+            return Decision.add("SELL", self._leg_lot(1))
 
-        # 3) grid-add on an adverse move of GRIDH_STEP
+        # 3) grid-add on an adverse move of Pip_step
         if len(buys) < mx and ctx.ask <= min(p.price_open for p in buys) - step:
-            return Decision.add("BUY")
+            return Decision.add("BUY", self._leg_lot(len(buys) + 1))
         if len(sells) < mx and ctx.bid >= max(p.price_open for p in sells) + step:
-            return Decision.add("SELL")
+            return Decision.add("SELL", self._leg_lot(len(sells) + 1))
         return Decision.hold("grid running")
 
     def params(self):
         win = (f"{self._start_hour():02d}:00-{self._flat_hour():02d}:00 PKT"
                if not (self._start_hour() <= 0 and self._flat_hour() >= 24) else "all hours")
         return {
-            "MODE": "dual-direction fixed-lot averaging grid (Gold Hunter V9 replica)",
-            "GRID_STEP": f"${self._step():.2f} adverse move -> add a leg",
-            "TAKE_PROFIT": f"${self._tp():.2f} combined per side -> close that side",
+            "MODE": "dual-direction averaging grid (Gold Hunter V9 replica)",
+            "LOT": f"{self._lot_start()} x{self._lot_mult():g}/leg" if self._lot_mult() > 1 else self._lot_start(),
+            "PIP_STEP": f"{self._step_pips():g} pips = ${self._step():.2f} adverse -> add a leg",
+            "TAKE_PROFIT": f"{self._tp_pips():g} pips = ${self._tp():.2f} combined per side",
             "MAX_ORDERS": f"{self._maxord()} per side",
-            "PER_SIDE_STOP": (f"cut a side at -${abs(self._side_stop()):.0f}" if self._side_stop() < 0 else "OFF (unbounded)"),
+            "PER_SIDE_STOP": (f"-${abs(self._side_stop()):.0f}" if self._side_stop() < 0 else "OFF (unbounded)"),
             "SESSION": win,
-            "LOT": self.lot_for(1),
-            "SAFETY": "ACCOUNT-KILLER — demo/DRY-RUN only; blows up on the first trend",
+            "SAFETY": "ACCOUNT-KILLER — demo/DRY-RUN only; banks on chop, blows up on a trend",
         }
