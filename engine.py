@@ -833,7 +833,8 @@ class TradingEngine:
             # Universal override: config.BASKET_BURST (>0) forces the leg count for
             # ANY strategy, capped at its max_trades; 0 = the strategy's own default.
             bb = int(getattr(config, "BASKET_BURST", 0) or 0)
-            if bb > 0:
+            _own_grid = bool(getattr(self.strategy, "manages_own_grid", False))
+            if bb > 0 and not _own_grid:        # strategies that manage their own grid are exempt
                 try:
                     maxt = int(self.strategy._p("max_trades", "MAX_TRADES"))
                 except Exception:
@@ -851,7 +852,8 @@ class TradingEngine:
             # many legs for ANY strategy — the opening burst fills it and NO trickle-adds
             # grow it beyond that. 0 = the strategy's own cap (max_trades) is used.
             bb = int(getattr(config, "BASKET_BURST", 0) or 0)
-            if bb > 0 and len(positions) >= bb:
+            if (bb > 0 and len(positions) >= bb
+                    and not getattr(self.strategy, "manages_own_grid", False)):
                 self.status["last_action"] = f"basket at {bb}-leg cap"
                 return
             # a trade opposite the core = a hedge -> mark the round as hedged

@@ -379,6 +379,10 @@ GRIDH_PIP_VALUE   = 0.001    # price per "pip" on this symbol (3-digit XAUUSDm -
 GRIDH_BASKET_STOP = 0.0      # <0 = cut a side at this $ combined loss (adds a stop); 0 = OFF (raw EA).
 GRIDH_START_HOUR  = 0        # PKT session start (0-23); 0 with flat 24 = all hours (raw EA).
 GRIDH_FLAT_HOUR   = 24       # PKT force-flat hour (1-24); 24 = never (raw EA).
+GRIDH_SPAM        = True     # True = add up to Max_orders/side on EVERY tick (the real EA, decoded
+                             # from live trades: opens ~every 280ms). False = add only on a step move.
+GRIDH_PER_LEG_TP  = False    # False = close a whole SIDE at a combined target (the real EA: bundles
+                             # a winner+small-loser leg -> ~66% win). True = close each leg at its own TP.
 
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
@@ -586,6 +590,8 @@ _EDITABLE = {
     "GRIDH_BASKET_STOP":      (float, lambda v: -100000 <= v <= 0,        False),
     "GRIDH_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
     "GRIDH_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
+    "GRIDH_SPAM":             (bool,  lambda v: True,                     False),
+    "GRIDH_PER_LEG_TP":       (bool,  lambda v: True,                     False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

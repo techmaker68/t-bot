@@ -41,6 +41,7 @@ class GridHunter(GridBasketScalp):
     burst_open = 0
     base_lot = None
     basket_stop = -1e9
+    manages_own_grid = True    # engine: exempt from the BASKET_BURST open-burst + add-cap
     description = ("ACCOUNT-KILLER replica of Gold Hunter V9 / Finance Scalper Bot V1: dual "
                    "fixed-lot averaging grid with a tiny combined take-profit (fast churn), no "
                    "stop. Banks on chop, blows up on a trend. DEMO/STUDY ONLY — never real money.")
@@ -52,6 +53,9 @@ class GridHunter(GridBasketScalp):
     def _step_pips(self):  return abs(float(getattr(self.config, "GRIDH_STEP_PIPS", 1020) or 1020))
     def _maxord(self):     return max(1, int(getattr(self.config, "GRIDH_MAX_ORDERS", 10) or 10))
     def _pipv(self):       return abs(float(getattr(self.config, "GRIDH_PIP_VALUE", 0.001) or 0.001))
+    # behavior mode (defaults match the REAL EA decoded from live trades)
+    def _spam(self):       return bool(getattr(self.config, "GRIDH_SPAM", True))        # add every tick (ignore step)
+    def _per_leg_tp(self): return bool(getattr(self.config, "GRIDH_PER_LEG_TP", True))  # close each leg at its own small TP
     # bounding knobs
     def _side_stop(self):  return float(getattr(self.config, "GRIDH_BASKET_STOP", 0) or 0)
     def _start_hour(self): return int(getattr(self.config, "GRIDH_START_HOUR", 0))
@@ -82,12 +86,19 @@ class GridHunter(GridBasketScalp):
         sp = sum(p.profit for p in sells)
         tp = self._tp(); step = self._step(); mx = self._maxord(); sstop = self._side_stop()
 
-        # 1) combined take-profit per side -> close the whole side
-        if buys and bp >= tp:
-            return Decision.close_many([p.ticket for p in buys])
-        if sells and sp >= tp:
-            return Decision.close_many([p.ticket for p in sells])
-        # 1b) OPTIONAL per-side stop (off by default)
+        # 1) TAKE-PROFIT. Real EA closes each leg at its OWN small profit (per-leg); 'combined'
+        #    closes the whole side at a combined target.
+        if self._per_leg_tp():
+            winners = [p for p in ctx.positions if p.profit >= tp]
+            if winners:
+                best = max(winners, key=lambda p: p.profit)        # bank the most-profitable leg
+                return Decision.close_many([best.ticket])
+        else:
+            if buys and bp >= tp:
+                return Decision.close_many([p.ticket for p in buys])
+            if sells and sp >= tp:
+                return Decision.close_many([p.ticket for p in sells])
+        # 1b) OPTIONAL per-side combined stop (off by default)
         if sstop < 0 and buys and bp <= sstop:
             return Decision.close_many([p.ticket for p in buys])
         if sstop < 0 and sells and sp <= sstop:
@@ -101,10 +112,12 @@ class GridHunter(GridBasketScalp):
         if not sells:
             return Decision.add("SELL", self._leg_lot(1))
 
-        # 3) grid-add on an adverse move of Pip_step
-        if len(buys) < mx and ctx.ask <= min(p.price_open for p in buys) - step:
+        # 3) ADD legs. SPAM mode (default, = the real EA) adds up to Max_orders per side on
+        #    EVERY tick, ignoring the step. Otherwise add only on a Pip_step adverse move.
+        spam = self._spam()
+        if len(buys) < mx and (spam or ctx.ask <= min(p.price_open for p in buys) - step):
             return Decision.add("BUY", self._leg_lot(len(buys) + 1))
-        if len(sells) < mx and ctx.bid >= max(p.price_open for p in sells) + step:
+        if len(sells) < mx and (spam or ctx.bid >= max(p.price_open for p in sells) + step):
             return Decision.add("SELL", self._leg_lot(len(sells) + 1))
         return Decision.hold("grid running")
 
