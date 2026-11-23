@@ -44,6 +44,7 @@ from .di_cross_scalp import DiCrossScalp
 from .di_cross_flat import DiCrossFlat
 from .di_cross_recovery import DiCrossRecovery
 from .mamba_breakout import MambaBreakout
+from .grid_hunter import GridHunter
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -79,6 +80,7 @@ _STRATEGY_CLASSES = {
     DiCrossFlat.key: DiCrossFlat,
     DiCrossRecovery.key: DiCrossRecovery,
     MambaBreakout.key: MambaBreakout,
+    GridHunter.key: GridHunter,
 }
 
 

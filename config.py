@@ -365,6 +365,16 @@ MAMBA_START_HOUR = 8         # PKT hour to START taking entries (0-23). 8 = 8am 
 MAMBA_FLAT_HOUR  = 14        # PKT hour to FORCE-FLAT and stop (1-24). 14 = 2pm PKT; 0/24 = all hours.
                              # The 8-2pm PKT (London) window lifts PF from ~1.0 (all hours) to ~1.3.
 
+# ---- Grid Hunter (grid_hunter only) — ACCOUNT-KILLER replica, DEMO ONLY ----
+#   Dual-direction fixed-lot averaging grid (Gold Hunter V9 / Finance Scalper Bot V1).
+#   Blows up a small account on the first trend. Knobs default to the raw EA.
+GRIDH_STEP        = 10.2     # $ adverse move before adding a leg to a side (EA: 1020 pips = $10.2).
+GRIDH_TP          = 4.2      # $ combined profit per side at which that side closes (EA: 420 pips).
+GRIDH_MAX_ORDERS  = 99       # max legs per side (EA: 99 = effectively unlimited).
+GRIDH_BASKET_STOP = 0.0      # <0 = cut a side at this $ combined loss (adds a stop); 0 = OFF (raw EA).
+GRIDH_START_HOUR  = 0        # PKT session start (0-23); 0 with flat 24 = all hours (raw EA).
+GRIDH_FLAT_HOUR   = 24       # PKT force-flat hour (1-24); 24 = never (raw EA).
+
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
 #   conviction; ONE position, 1.5xATR-capped stop, ride to the MA flip (no TP).
@@ -562,6 +572,12 @@ _EDITABLE = {
     "MAMBA_STOP_ATR":         (float, lambda v: 0.1 <= v <= 10,           False),
     "MAMBA_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
     "MAMBA_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
+    "GRIDH_STEP":             (float, lambda v: 0.1 <= v <= 200,          False),
+    "GRIDH_TP":               (float, lambda v: 0.1 <= v <= 200,          False),
+    "GRIDH_MAX_ORDERS":       (int,   lambda v: 1 <= v <= 500,            False),
+    "GRIDH_BASKET_STOP":      (float, lambda v: -100000 <= v <= 0,        False),
+    "GRIDH_START_HOUR":       (int,   lambda v: 0 <= v <= 23,             False),
+    "GRIDH_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via
