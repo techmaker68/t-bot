@@ -249,6 +249,34 @@ STAI_FLIP_EXIT = True
 #   ~4% are >=6 — without improving net on gold; useful mainly to be more selective.)
 STAI_STRENGTH_MIN = 0
 
+# --- SuperTrend AI v2 (filtered) ---------------------------------------------------
+# Same adaptive SuperTrend direction, plus a signal-timing switch, entry filters and a
+# FIXED take-profit (not the flip). All live-editable.
+STAIV2_SIGNAL_MODE = "close"   # "close" = act on the confirmed bar close (non-repaint);
+                               # "intrabar" = act when live price crosses the stop (repaints).
+STAIV2_STRUCTURE   = "single"  # "single" = one position; "basket" = stack up to STAIV2_MAX_LEGS.
+STAIV2_REQUIRE_STEP = True     # only OPEN while the trailing stop is actively STEPPING in the
+                               # trade's direction (rising for BUY / falling for SELL). Blocks
+                               # flat bars AND the fresh-flip bar until the line genuinely moves.
+STAIV2_DI_FILTER   = True      # only OPEN when the DMI gap confirms momentum in the trade's dir.
+STAIV2_DI_TF       = "M5"      # timeframe for the DI confirmation.
+STAIV2_DI_PERIOD   = 14        # DMI DI+/DI- period.
+STAIV2_MAX_LEGS    = 6         # basket legs (only used when STRUCTURE = "basket").
+STAIV2_FLAT_REVERSION = "off"  # "off" | "converge" | "cross". When the stop is FLAT, open a
+                               # reversion trade instead of sitting out: "converge" = the DI lines
+                               # came close together (fade the stalled trend); "cross" = the DI
+                               # lines actually crossed (trade the side taking control).
+                               # Countertrend/experimental — OFF by default; validate by backtest.
+STAIV2_DI_CONVERGE_GAP = 8.0   # convergence mode: |DI+ - DI-| below which the lines count as
+                               # "converged" (and must be narrowing). Smaller = stricter.
+STAIV2_TRAIL        = "off"    # "off" | "chandelier". chandelier = ATR trailing-stop exit (scalp
+                               # what the move offers + cap the loss) INSTEAD of the fixed target.
+STAIV2_CHAND_MULT   = 3.0      # chandelier ATR multiplier. 3x tested best on the convergence trades
+                               # (tighter whipsaws); the stop trails mult*ATR behind the peak.
+STAIV2_CHAND_PERIOD = 14       # ATR period for the chandelier, on the signal timeframe.
+# Exit = the STANDARD dashboard basket controls (Basket profit target / Basket stop / Trailing),
+# engine-managed like every other basket. No separate v2 TP/stop.
+
 
 # ─── Martingale Grid (news) — strategy-specific knobs ───
 # Only the "martingale_grid" strategy reads these; every other strategy ignores them.
@@ -383,6 +411,14 @@ GRIDH_SPAM        = True     # True = add up to Max_orders/side on EVERY tick (t
                              # from live trades: opens ~every 280ms). False = add only on a step move.
 GRIDH_PER_LEG_TP  = False    # False = close a whole SIDE at a combined target (the real EA: bundles
                              # a winner+small-loser leg -> ~66% win). True = close each leg at its own TP.
+# One-DIRECTIONAL side pick. The real EA commits to ONE side and never flips — decoded
+# from 3954 live opens over ~24h: 100% SELL, 0 BUY (it sold from the session top as price
+# broke DOWN, then spammed that one side). AUTO reproduces that: pick the side by a
+# PREVIOUS SWING HIGH/LOW breakout, confirmed by an EMA trend filter; or force a side.
+GRIDH_DIR_MODE      = "auto"  # "auto" | "buy" | "sell". AUTO = swing-breakout + EMA (the decoded behavior).
+GRIDH_SIGNAL_TF     = "M5"    # timeframe for the swing high/low + EMA that pick the side.
+GRIDH_EMA_PERIOD    = 50      # EMA trend filter: commit BUY only while price > EMA, SELL only while < EMA.
+GRIDH_SWING_STRENGTH = 2      # fractal strength = bars on EACH side that define a swing high/low.
 
 # ---- MA200 Retest (trend) — validated positive-skew trend-continuation ----
 #   Regime (price vs SMA) + pullback retest + confirmation candle + DMI DI-gap
@@ -524,6 +560,18 @@ _EDITABLE = {
     # SuperTrend AI only: trend-flip exit ON/OFF, and the strength-selector (0 = all).
     "STAI_FLIP_EXIT":         (bool,  lambda v: True,                     False),
     "STAI_STRENGTH_MIN":      (int,   lambda v: 0 <= v <= 10,             False),
+    "STAIV2_SIGNAL_MODE":     (str,   lambda v: v in ("close","intrabar"), False),
+    "STAIV2_STRUCTURE":       (str,   lambda v: v in ("single","basket"), False),
+    "STAIV2_REQUIRE_STEP":    (bool,  lambda v: True,                     False),
+    "STAIV2_DI_FILTER":       (bool,  lambda v: True,                     False),
+    "STAIV2_DI_TF":           (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
+    "STAIV2_DI_PERIOD":       (int,   lambda v: 2 <= v <= 100,            False),
+    "STAIV2_MAX_LEGS":        (int,   lambda v: 1 <= v <= 20,             False),
+    "STAIV2_FLAT_REVERSION":  (str,   lambda v: v in ("off","converge","cross"), False),
+    "STAIV2_DI_CONVERGE_GAP": (float, lambda v: 0.1 <= v <= 100,          False),
+    "STAIV2_TRAIL":           (str,   lambda v: v in ("off","chandelier"), False),
+    "STAIV2_CHAND_MULT":      (float, lambda v: 0.1 <= v <= 20,           False),
+    "STAIV2_CHAND_PERIOD":    (int,   lambda v: 2 <= v <= 100,            False),
     # Martingale Grid only: progression / grid step / leg cap / scaled-TP base / opt stop.
     "MG_PROGRESSION":         (str,   lambda v: v in ("x2","x1.5","linear"), False),
     "MG_GRID_STEP":           (float, lambda v: 0 < v <= 1000,            False),
@@ -592,6 +640,10 @@ _EDITABLE = {
     "GRIDH_FLAT_HOUR":        (int,   lambda v: 1 <= v <= 24,             False),
     "GRIDH_SPAM":             (bool,  lambda v: True,                     False),
     "GRIDH_PER_LEG_TP":       (bool,  lambda v: True,                     False),
+    "GRIDH_DIR_MODE":         (str,   lambda v: v in ("auto","buy","sell"), False),
+    "GRIDH_SIGNAL_TF":        (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
+    "GRIDH_EMA_PERIOD":       (int,   lambda v: 2 <= v <= 500,            False),
+    "GRIDH_SWING_STRENGTH":   (int,   lambda v: 1 <= v <= 10,             False),
     "DRY_RUN":                (bool,  lambda v: True,                     False),
 }
 # NOTE: DAILY_PROFIT_TARGET / DAILY_LOSS_LIMIT are now UI-editable (per-instance via

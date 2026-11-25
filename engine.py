@@ -134,6 +134,7 @@ class TradingEngine:
             "basket_worst": 0.0,          # worst floating $ this basket reached (MAE)
             "basket_best": 0.0,           # best floating $ this basket reached (MFE)
             "basket_direction": None,
+            "basket_open_ts": None,       # epoch secs the current basket first opened (None = flat)
             "last_action": "idle",
             "trend_override": None,       # None = auto (manual trend from UI)
             "price_range": None,          # None = auto (manual entry band from UI)
@@ -677,6 +678,7 @@ class TradingEngine:
 
         if positions and self._round_start is None:
             self._round_start = datetime.datetime.now()
+            self.status["basket_open_ts"] = self._round_start.timestamp()
 
         # Track the basket's worst/best floating total this round (MAE / MFE).
         if positions:
@@ -970,6 +972,7 @@ class TradingEngine:
                 if r.order:
                     self._position_ids.add(r.order)
                     self._round_start = datetime.datetime.now()
+                    self.status["basket_open_ts"] = self._round_start.timestamp()
                 else:
                     self.strategy._entry_blocked = True
 
@@ -1113,6 +1116,7 @@ class TradingEngine:
         self._daily_realized += total
         self._save_daily_state()
         self._round_start = None
+        self.status["basket_open_ts"] = None
         self._round_realized = 0.0
         self._round_opened = 0
         self._round_worst = 0.0

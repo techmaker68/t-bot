@@ -226,6 +226,7 @@ PAGE = """
     <div class="kv"><span title="deepest this basket has floated against you (max adverse excursion)">Worst so far</span><b id="worst" class="m">$0.00</b></div>
     <div class="kv"><span>Open trades</span><b id="count">0</b></div>
     <div class="kv"><span>Basket side</span><b id="side">—</b></div>
+    <div class="kv"><span title="Clock time the current basket's first leg opened, and how long ago.">Opened</span><b id="openedAt" class="m">—</b></div>
     <div class="kv"><span>Last action</span><b id="action" class="m">idle</b></div>
     <div class="kv" style="align-items:flex-start"><span title="Shared entry filters gating NEW entries for the running strategy right now. A blue chip is ON; a struck-through grey chip is configured but currently OFF (e.g. the ADX filter switch is off fleet-wide).">Active filters</span><b id="activeFilters" class="m" style="text-align:right">—</b></div>
     <div class="kv" id="regimerow" style="display:none"><span title="Regime Router: the detected market condition and the sub-strategy it handed this basket to">Regime → strategy</span><b id="rv_regime" class="m">—</b></div>
@@ -493,6 +494,38 @@ PAGE = """
         <small class="cfgdesc">Grid Hunter — optional PKT session start. 0 (with force-flat 24) = all hours = raw EA.</small>
       <label data-cfgstrat="grid_hunter">Grid Hunter — force-flat at (PKT hour) <input id="cfg_GRIDH_FLAT_HOUR" type="number" step="1" min="1" max="24"></label>
         <small class="cfgdesc">Grid Hunter — optional PKT force-flat hour. 24 = never = raw EA. (In testing a window only DELAYS the blow-up, it doesn't prevent it.)</small>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — direction mode <select id="cfg_GRIDH_DIR_MODE"><option value="auto">AUTO (prev swing H/L breakout + EMA) — the decoded EA</option><option value="buy">BUY only (force one side)</option><option value="sell">SELL only (force one side)</option></select></label>
+        <small class="cfgdesc">How the ONE committed side is chosen — the real EA never hedges (3954 live opens were 100% one side). AUTO = break of the previous swing HIGH while price is above the EMA → commit BUY; break of the previous swing LOW while below the EMA → commit SELL; no clean break → stay flat. BUY/SELL = force one side like an EA set that way. The side is HELD until the basket goes flat, then re-picked.</small>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — signal timeframe <select id="cfg_GRIDH_SIGNAL_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select></label>
+        <small class="cfgdesc">Timeframe for the swing high/low + EMA that pick the side (AUTO only). M5 = default.</small>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — EMA trend period <input id="cfg_GRIDH_EMA_PERIOD" type="number" step="1" min="2" max="500"></label>
+        <small class="cfgdesc">EMA on the signal timeframe. AUTO commits BUY only while price is ABOVE it and SELL only while BELOW it, so the one side stays aligned with the trend. 50 = default.</small>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — swing strength (bars each side) <input id="cfg_GRIDH_SWING_STRENGTH" type="number" step="1" min="1" max="10"></label>
+        <small class="cfgdesc">Fractal strength: a swing high/low needs this many bars lower/higher on EACH side to count. Higher = fewer, more significant swings (later but cleaner breakouts). 2 = default.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — signal timing <select id="cfg_STAIV2_SIGNAL_MODE"><option value="close">Candle close (confirmed, non-repaint)</option><option value="intrabar">Intrabar (live flash, like the indicator)</option></select></label>
+        <small class="cfgdesc">When a stop-cross counts as a signal. CLOSE = act on the confirmed bar close (matches the indicator's permanent signals, no repaint). INTRABAR = act the instant live price crosses the stop (the indicator's live flash) — earlier but it can repaint/whipsaw.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — structure <select id="cfg_STAIV2_STRUCTURE"><option value="single">Single position</option><option value="basket">Basket (stack legs)</option></select></label>
+        <small class="cfgdesc">SINGLE = one position per signal (positive-skew friendly). BASKET = stack up to the leg count below, closing the whole basket at the fixed target.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: stop must be STEPPING <select id="cfg_STAIV2_REQUIRE_STEP"><option value="true">ON (skip flat / chop)</option><option value="false">OFF</option></select></label>
+        <small class="cfgdesc">ON = only OPEN while the trailing stop is stepping in the trade's direction (price making new extremes). Skips flat/consolidation bars where a fresh entry tends to get caught by a reversal. Never blocks an exit.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: DI confirmation <select id="cfg_STAIV2_DI_FILTER"><option value="true">ON</option><option value="false">OFF</option></select></label>
+        <small class="cfgdesc">ON = only OPEN when the DMI gap is widening in the trade's direction (the trend's own DI line strengthening, not rolling over). Blocks the case where the stop says "sell" at the lows while sellers are already exhausting. Entries only.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI timeframe <select id="cfg_STAIV2_DI_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select></label>
+        <small class="cfgdesc">Timeframe for the DI confirmation (used only when DI confirmation is ON). M5 = default.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI period <input id="cfg_STAIV2_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">DMI DI+/DI- period for the confirmation. 14 = default (matches the charted indicator).</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — basket legs <input id="cfg_STAIV2_MAX_LEGS" type="number" step="1" min="1" max="20"></label>
+        <small class="cfgdesc">Legs per basket (only used when structure = basket). 6 = default. Exit is the standard Basket profit target / Basket stop / Trailing above — NOT the flip.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — flat-section reversion <select id="cfg_STAIV2_FLAT_REVERSION"><option value="off">OFF (sit out when the stop is flat)</option><option value="converge">CONVERGENCE (lines come together → fade the trend)</option><option value="cross">CROSS (lines actually cross → trade the new side)</option></select></label>
+        <small class="cfgdesc">When the stop is FLAT (stepping filter would sit out), instead open a reversion trade. CONVERGENCE = open a COUNTERTREND fade once the DMI DI+/DI- lines come CLOSE together (within the gap below) AND are still narrowing. CROSS = wait for the lines to actually CROSS, then trade the side taking control. Countertrend/experimental — validate by backtest before trusting live. OFF = just wait (default).</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI convergence gap <input id="cfg_STAIV2_DI_CONVERGE_GAP" type="number" step="0.5" min="0.1" max="100"></label>
+        <small class="cfgdesc">CONVERGENCE mode only: the |DI+ − DI−| below which the lines count as "converged". Smaller = stricter (lines must be nearly touching). 8 = default. Unused in CROSS / OFF.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — trailing exit <select id="cfg_STAIV2_TRAIL"><option value="off">OFF (use the fixed Basket target/stop)</option><option value="chandelier">CHANDELIER (ATR trailing stop — scalp what's offered)</option></select></label>
+        <small class="cfgdesc">CHANDELIER replaces the fixed +$ target with an ATR trailing stop: the stop sits mult×ATR behind the best price reached and ratchets in your favor — it banks the move on a reversal and caps the loss (initial stop = entry − mult×ATR), with distance scaling to volatility. Backtest: a WIDE 3×ATR works (tight multipliers whipsaw). The Basket stop still acts as a hard backstop. OFF = the fixed Basket target/stop above.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — chandelier ATR × <input id="cfg_STAIV2_CHAND_MULT" type="number" step="0.25" min="0.1" max="20"></label>
+        <small class="cfgdesc">Chandelier trail distance = this × ATR behind the peak. 3 = tested best on gold convergence trades; smaller (≤2) whipsaws out. Used only when trailing exit = CHANDELIER.</small>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — chandelier ATR period <input id="cfg_STAIV2_CHAND_PERIOD" type="number" step="1" min="2" max="100"></label>
+        <small class="cfgdesc">ATR period for the chandelier, on the signal timeframe. 14 = default.</small>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -799,8 +832,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_FLAT_ON_TURN','DIFLAT_USE_ADX','GRIDH_SPAM','GRIDH_PER_LEG_TP'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','GRIDH_DIR_MODE','GRIDH_SIGNAL_TF','GRIDH_EMA_PERIOD','GRIDH_SWING_STRENGTH','STAIV2_SIGNAL_MODE','STAIV2_STRUCTURE','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','STAIV2_DI_TF','STAIV2_DI_PERIOD','STAIV2_MAX_LEGS','STAIV2_FLAT_REVERSION','STAIV2_DI_CONVERGE_GAP','STAIV2_TRAIL','STAIV2_CHAND_MULT','STAIV2_CHAND_PERIOD','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_FLAT_ON_TURN','DIFLAT_USE_ADX','GRIDH_SPAM','GRIDH_PER_LEG_TP','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
@@ -1075,6 +1108,15 @@ async function refresh(){
   document.getElementById('count').textContent = st.basket_count ?? 0;
   document.getElementById('side').textContent =
      (st.basket_direction ? st.basket_direction + (st.basket_hedged ? ' ⇄ hedged' : '') : '—');
+  (function(){
+    const oe=document.getElementById('openedAt'); if(!oe) return;
+    const ts=st.basket_open_ts;
+    if(!ts || !((st.basket_count||0)>0)){ oe.textContent='—'; return; }
+    const d=new Date(ts*1000), p=n=>String(n).padStart(2,'0');
+    const ago=Math.max(0,Math.floor(Date.now()/1000-ts)), mins=Math.floor(ago/60), secs=ago%60;
+    oe.textContent = p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())+
+                     '  ('+(mins>0?mins+'m ':'')+secs+'s ago)';
+  })();
   document.getElementById('action').textContent = st.last_action || 'idle';
   // Active filters: which shared entry filters are gating new entries right now.
   (function(){
@@ -1345,6 +1387,13 @@ def _live_filter_rows(strat):
     if getattr(cls, "macd_filter", False):
         rows.append({"t": f"MACD({int(cls.macd_fast)},{int(cls.macd_slow)},"
                           f"{int(cls.macd_signal)}) on {cls.macd_tf}", "on": True})
+    # SuperTrend AI v2's own entry filters (live on/off from config).
+    if getattr(cls, "key", "") == "supertrend_ai_v2":
+        rows.append({"t": "Stop stepping (in trade dir)",
+                     "on": bool(getattr(config, "STAIV2_REQUIRE_STEP", True))})
+        rows.append({"t": f"DI confirm({int(getattr(config,'STAIV2_DI_PERIOD',14))}) "
+                          f"on {getattr(config,'STAIV2_DI_TF','M5')}",
+                     "on": bool(getattr(config, "STAIV2_DI_FILTER", True))})
     return rows
 
 

@@ -67,6 +67,12 @@ class _STAI:
         self.den = None                     # ta.ema(|close-close[1]|, perf_alpha) -> strength denom
         self.os = None                      # last adaptive direction (1/0) or None
         self.strength = None                # LuxAlgo signal strength (int ~0-9) at the latest bar
+        # --- trailing-stop flat/step tracking (for v2's "trade only when moving" filter) ---
+        self.ts = None                      # adaptive trailing-stop level this bar
+        self._prev_os = None                # os of the previous bar (to know we're in the same leg)
+        self.flat = False                   # True = stop did NOT move this bar (within a trend leg)
+        self.flat_bars = 0                  # consecutive flat bars in the current leg
+        self.step_dir = 0                   # +1 stop stepped up, -1 stepped down, 0 flat / flip bar
 
     def step(self, high, low, close):
         # --- Wilder ATR(length) ---
@@ -144,7 +150,40 @@ class _STAI:
             self.a_lower = max(dn, pl) if cp > pl else dn
             self.a_os = 1 if c > self.a_upper else (0 if c < self.a_lower else self.a_os)
             self.os = self.a_os
+            # flat/step tracking: within the SAME leg the stop only ratchets favorably
+            # or holds EXACTLY flat (min/max carries the old value forward bit-for-bit).
+            ts = self.a_lower if self.a_os == 1 else self.a_upper
+            if self.ts is not None and self._prev_os == self.a_os:
+                if ts == self.ts:
+                    self.flat = True; self.flat_bars += 1; self.step_dir = 0
+                else:
+                    self.flat = False; self.flat_bars = 0
+                    self.step_dir = 1 if ts > self.ts else -1
+            else:                               # first bar or a flip = not a flat hold
+                self.flat = False; self.flat_bars = 0; self.step_dir = 0
+            self.ts = ts
+            self._prev_os = self.a_os
         return self.os
+
+    def peek(self, high, low, close):
+        """LIVE (forming-bar) adaptive direction WITHOUT mutating committed state — recomputes
+        the adaptive stop on the current forming bar and returns 1 (up) / 0 (down), exactly as
+        the indicator flips INTRABAR (matches the chart's live flash, no bar-close lag). Uses the
+        committed ATR/target_factor/stops as the base (the factor barely moves intrabar). Returns
+        the committed os if not warmed up."""
+        if self.atr is None or self.target_factor is None or self.prev_close is None:
+            return self.os
+        tr = max(high - low, abs(high - self.prev_close), abs(low - self.prev_close))
+        atr = (self.atr * (self.length - 1) + tr) / self.length      # forming-bar ATR (not committed)
+        hl2 = (high + low) / 2.0
+        up = hl2 + atr * self.target_factor
+        dn = hl2 - atr * self.target_factor
+        cp = self.prev_close
+        pu = self.a_upper if self.a_upper is not None else up
+        pl = self.a_lower if self.a_lower is not None else dn
+        a_upper = min(up, pu) if cp < pu else up
+        a_lower = max(dn, pl) if cp > pl else dn
+        return 1 if close > a_upper else (0 if close < a_lower else self.a_os)
 
 
 class SupertrendAI(GridBasketScalp):
