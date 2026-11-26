@@ -56,6 +56,7 @@ class SupertrendAIv2(SupertrendAI):
         self._conv_armed = True       # convergence fires once, then disarms until the lines diverge
         self._last_trend_dir = None   # last RAW ST-AI direction, to log flips (compare vs the chart)
         self._trail_peak = None       # favorable price extreme since entry (ATR chandelier trail)
+        self._trail_peak_pnl = None   # peak floating $ since entry (dollar give-back trail)
 
     # ---- knobs (all live-editable via config / dashboard) ----
     def _mode(self):        return str(getattr(self.config, "STAIV2_SIGNAL_MODE", "close") or "close").lower()
@@ -65,9 +66,40 @@ class SupertrendAIv2(SupertrendAI):
     def _di_tf(self):       return str(getattr(self.config, "STAIV2_DI_TF", "M5") or "M5")
     def _di_period(self):   return max(2, int(getattr(self.config, "STAIV2_DI_PERIOD", 14) or 14))
     def _legs(self):        return max(1, int(getattr(self.config, "STAIV2_MAX_LEGS", 6) or 6))
+    def _start_hour(self):  return int(getattr(self.config, "STAIV2_START_HOUR", 0) or 0)
+    def _flat_hour(self):   return int(getattr(self.config, "STAIV2_FLAT_HOUR", 24) or 24)
+
+    def _in_window(self, ctx):
+        """True if within the PKT session window [start, flat). 0..24 = all hours (off)."""
+        s = self._start_hour(); e = self._flat_hour()
+        if s <= 0 and e >= 24:
+            return True
+        t = getattr(getattr(ctx, "tick", None), "time", None)
+        if t is None:
+            return True
+        ph = ((int(t) // 3600) + 5) % 24      # UTC -> PKT
+        return s <= ph < e
+
     def _trail_mode(self):  return str(getattr(self.config, "STAIV2_TRAIL", "off") or "off").lower()
     def _chand_mult(self):  return abs(float(getattr(self.config, "STAIV2_CHAND_MULT", 3.0) or 3.0))
     def _chand_period(self):return max(2, int(getattr(self.config, "STAIV2_CHAND_PERIOD", 14) or 14))
+    def _trail_arm(self):   return abs(float(getattr(self.config, "STAIV2_TRAIL_ARM", 1.0) or 1.0))
+    def _trail_give(self):  return abs(float(getattr(self.config, "STAIV2_TRAIL_GIVE", 0.75) or 0.75))
+    def _trail_floor(self): return abs(float(getattr(self.config, "STAIV2_TRAIL_FLOOR", 0.25) or 0.25))
+
+    def _dollar_trail_exit(self, ctx):
+        """DOLLAR give-back trailing: once floating profit peaks >= arm, close if it falls `give`
+        below that peak (floored at `floor`, so it NEVER gives a winner back to a loss). Immune to
+        ATR — banks a +$10 peak at ~peak-give regardless of volatility. Uses ctx.pnl ($)."""
+        pnl = getattr(ctx, "pnl", 0.0) or 0.0
+        if self._trail_peak_pnl is None:
+            self._trail_peak_pnl = pnl
+        self._trail_peak_pnl = max(self._trail_peak_pnl, pnl)
+        if self._trail_peak_pnl >= self._trail_arm():
+            locked = max(self._trail_peak_pnl - self._trail_give(), self._trail_floor())
+            if pnl <= locked:
+                return Decision.close("dollar trail")
+        return None
 
     def _chandelier_exit(self, ctx):
         """ATR chandelier trailing stop: for a long, stop = (highest price since entry) -
@@ -212,20 +244,30 @@ class SupertrendAIv2(SupertrendAI):
         """Replace the base's generic 'waiting for a trend' hold with the SPECIFIC reason the
         v2 entry filters blocked (so the dashboard shows WHY it waits), and emit a short
         terminal log on an entry or a change of reason."""
-        # reset the trailing peak when flat; apply the ATR chandelier exit when a basket is open.
-        if ctx.count == 0:
+        # SESSION WINDOW: outside the PKT window, force-flat and open nothing.
+        if not self._in_window(ctx):
             self._trail_peak = None
-        elif self._trail_mode() == "chandelier":
+            if ctx.count:
+                return Decision.close("session end")
+            return Decision.hold("outside session window")
+        # reset the trailing peaks when flat; apply the trailing exit when a basket is open.
+        tm = self._trail_mode()
+        if ctx.count == 0:
+            self._trail_peak = None; self._trail_peak_pnl = None
+        elif tm == "chandelier":
             ce = self._chandelier_exit(ctx)
             if ce is not None:
-                self._log_decision(ce)
-                return ce
+                self._log_decision(ce); return ce
+        elif tm == "dollar":
+            ce = self._dollar_trail_exit(ctx)
+            if ce is not None:
+                self._log_decision(ce); return ce
         d = super().evaluate(ctx)
-        # when the chandelier manages the exit, ignore the fixed +$ TARGET (let the trail ride);
-        # the basket stop still fires as a hard backstop below the chandelier.
-        if (self._trail_mode() == "chandelier" and d is not None
+        # when a trailing exit manages the trade, ignore the fixed +$ TARGET (let the trail ride);
+        # the basket stop still fires as a hard backstop.
+        if (tm in ("chandelier", "dollar") and d is not None
                 and d.kind == Decision.CLOSE and getattr(d, "reason", None) == "target"):
-            d = Decision.hold("chandelier riding")
+            d = Decision.hold("trail riding")
         if (ctx.count == 0 and d is not None and d.kind == Decision.HOLD
                 and getattr(self, "_wait_reason", None)):
             d = Decision.hold(self._wait_reason)
