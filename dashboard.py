@@ -190,7 +190,14 @@ PAGE = """
             font-family:inherit; text-transform:none; letter-spacing:normal; }
   .cfggrid .rq{ color:var(--amber); font-size:9px; }
   .cfgdesc{ color:var(--muted); font-size:10.5px; text-transform:none;
-            letter-spacing:normal; line-height:1.35; font-weight:400; }
+            letter-spacing:normal; line-height:1.35; font-weight:400;
+            display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+            overflow:hidden; }
+  .cfgdesc.expanded{ -webkit-line-clamp:unset; overflow:visible; }
+  .cfgmore{ display:inline-block; margin-top:2px; font-size:10px; color:var(--blue);
+            cursor:pointer; text-transform:none; letter-spacing:normal; user-select:none;
+            font-weight:600; }
+  .cfgmore:hover{ text-decoration:underline; }
   #cfgStratDesc{ border:1px solid var(--line); background:#0d1117; border-radius:8px;
             padding:10px 12px; margin-bottom:14px; font-size:12.5px; line-height:1.5;
             color:var(--txt); }
@@ -374,7 +381,7 @@ PAGE = """
         <small class="cfgdesc">Martingale Grid only: OPTIONAL hard floating-$ floor at which the whole basket is cut (NEGATIVE, e.g. −100). <b>0 = OFF</b> (default) — no auto-exit, a one-way move rides the growing stack until margin call. Demo only.</small></label>
       <label data-cfgstrat="martingale_grid">Martingale — DI chop filter <select id="cfg_MG_DI_FILTER"><option value="false">OFF</option><option value="true">ON (chop only)</option></select>
         <small class="cfgdesc">Martingale Grid only: <b>OFF = default</b>. ON = only open a new basket while the DMI DI+/DI− lines are TANGLED (|gap| below the threshold = ranging/chop), the one regime the martingale survives. Note: backtests show this trades LESS, not more profitably (it can't tell chop-that-stays from chop-that-breaks) — a knob to experiment with, not a fix.</small></label>
-      <label data-cfgstrat="martingale_grid">Martingale — DI tangle threshold <input id="cfg_MG_DI_THRESH" type="number" step="1" min="1" max="100"></label>
+      <label data-cfgstrat="martingale_grid">Martingale — DI tangle threshold <input id="cfg_MG_DI_THRESH" type="number" step="1" min="1" max="100">
         <small class="cfgdesc">Martingale Grid only: the |DI+ − DI−| below which the lines count as "tangled" (chop). Smaller = stricter (only dead-flat chop). Default 12. Only used when the DI chop filter is ON.</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — base legs (burst) <input id="cfg_EB_BASE_LEGS" type="number" step="1" min="1" max="12">
         <small class="cfgdesc">Escalating Basket only: how many equal legs the FIRST basket opens at once (default 3 × 0.01). Every leg in a basket is the same lot; the whole burst opens together and closes together.</small></label>
@@ -392,150 +399,138 @@ PAGE = """
         <small class="cfgdesc">Escalating Basket only: OPTIONAL hard $ floor at which a losing burst is cut (NEGATIVE). <b>0 = OFF</b> (default). <b>Note:</b> a loss only registers (and the reset-on-loss only fires) if a basket actually closes red — so with this OFF a losing burst just waits for a retrace and never resets the level.</small></label>
       <label data-cfgstrat="escalating_basket">Escalating — reset after a loss <select id="cfg_EB_RESET_ON_LOSS"><option value="true">YES (back to base)</option><option value="false">NO (keep size)</option></select>
         <small class="cfgdesc">Escalating Basket only: YES = drop back to the first basket (3 × 0.01) after a losing basket. NO = stay at the level it reached. (Only matters when a basket closes red — see the basket stop note above.)</small></label>
-      <label data-cfgstrat="escalating_basket">Escalating — balance gate ($ move, 0 = off) <input id="cfg_EB_GUARD_MOVE" type="number" step="1" min="0"></label>
+      <label data-cfgstrat="escalating_basket">Escalating — balance gate ($ move, 0 = off) <input id="cfg_EB_GUARD_MOVE" type="number" step="1" min="0">
         <small class="cfgdesc">Escalating Basket only: a win only steps UP a level if the live balance can absorb a $-this adverse move at the NEXT level's size (need = next total-lots × $100 × this). Otherwise it HOLDS the level and keeps banking until the balance grows into it. e.g. 15 → on a $150 balance it rides 4×0.02 (need $120) but holds before 5×0.04 (need $300). <b>0 = OFF</b> (always step up on a win). Applied live.</small></label>
       <label data-cfgstrat="ma200_retest">MA200 — timeframe <select id="cfg_MA200R_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
         <small class="cfgdesc">MA200 Retest only: timeframe for ALL signals (MA, ATR, DMI, retest). <b>M15 is the validated default</b> (PF 1.24, 4/4 quarters); M5 also passes but weaker.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — MA period <input id="cfg_MA200R_MA_PERIOD" type="number" step="1" min="20" max="500"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — MA period <input id="cfg_MA200R_MA_PERIOD" type="number" step="1" min="20" max="500">
         <small class="cfgdesc">MA200 Retest only: SMA period for the trend regime (above = longs only, below = shorts only). Default 200.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — retest lookback (bars) <input id="cfg_MA200R_RETEST_LOOK" type="number" step="1" min="1" max="30"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — retest lookback (bars) <input id="cfg_MA200R_RETEST_LOOK" type="number" step="1" min="1" max="30">
         <small class="cfgdesc">MA200 Retest only: how many recent bars the pullback-to-MA is measured over. Default 5.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — retest distance (×ATR) <input id="cfg_MA200R_RETEST_ATR" type="number" step="0.1" min="0.1" max="5"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — retest distance (×ATR) <input id="cfg_MA200R_RETEST_ATR" type="number" step="0.1" min="0.1" max="5">
         <small class="cfgdesc">MA200 Retest only: a "retest" counts when price came within this × ATR of the MA. Default 0.5.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — stop cap (×ATR) <input id="cfg_MA200R_STOP_ATR" type="number" step="0.1" min="0.2" max="10"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — stop cap (×ATR) <input id="cfg_MA200R_STOP_ATR" type="number" step="0.1" min="0.2" max="10">
         <small class="cfgdesc">MA200 Retest only: initial stop = max(pullback swing, entry − this×ATR). <b>1.5 is the tuned floor</b> (best PF + 4/4 folds); tighter clips winners, wider grows the tail. Applied live.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — ATR period <input id="cfg_MA200R_ATR_PERIOD" type="number" step="1" min="2" max="100"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — ATR period <input id="cfg_MA200R_ATR_PERIOD" type="number" step="1" min="2" max="100">
         <small class="cfgdesc">MA200 Retest only: ATR period for stop sizing + retest distance. Default 14.</small></label>
-      <label data-cfgstrat="ma200_retest">MA200 — DI period <input id="cfg_MA200R_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+      <label data-cfgstrat="ma200_retest">MA200 — DI period <input id="cfg_MA200R_DI_PERIOD" type="number" step="1" min="2" max="100">
         <small class="cfgdesc">MA200 Retest only: period of the DMI DI+/DI− lines used for the conviction filter. Default 14.</small></label>
       <label data-cfgstrat="ma200_retest">MA200 — DI-gap conviction <select id="cfg_MA200R_DI_GAP"><option value="true">ON (require widening gap)</option><option value="false">OFF</option></select>
         <small class="cfgdesc">MA200 Retest only: ON = only enter when the DMI DI lines agree with the trend AND the gap is WIDENING (strong conviction) — the filter that saved the weakest walk-forward quarter. OFF = enter on the retest+candle alone.</small></label>
       <label data-cfgstrat="di_trend_scalp">DI Scalp — timeframe <select id="cfg_DISCALP_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
         <small class="cfgdesc">DI Trend Scalp only: timeframe for the DMI DI-line / ADX trend signal. Default M5.</small></label>
-      <label data-cfgstrat="di_trend_scalp">DI Scalp — DI/ADX period <input id="cfg_DISCALP_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — DI/ADX period <input id="cfg_DISCALP_DI_PERIOD" type="number" step="1" min="2" max="100">
         <small class="cfgdesc">DI Trend Scalp only: period of the DMI DI+/DI− lines and ADX. Default 14 (matches the charted indicator).</small></label>
-      <label data-cfgstrat="di_trend_scalp">DI Scalp — ADX minimum <input id="cfg_DISCALP_ADX_MIN" type="number" step="1" min="0" max="100"></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — ADX minimum <input id="cfg_DISCALP_ADX_MIN" type="number" step="1" min="0" max="100">
         <small class="cfgdesc">DI Trend Scalp only: only open a basket when ADX is above this (trending, not chop). Default 20. Set 0 to disable the ADX gate.</small></label>
-      <label data-cfgstrat="di_trend_scalp">DI Scalp — slope lookback (bars) <input id="cfg_DISCALP_SLOPE_BARS" type="number" step="1" min="1" max="20"></label>
+      <label data-cfgstrat="di_trend_scalp">DI Scalp — slope lookback (bars) <input id="cfg_DISCALP_SLOPE_BARS" type="number" step="1" min="1" max="20">
         <small class="cfgdesc">DI Trend Scalp only: how many bars the DI-gap SLOPE ("which line is rising") is measured over. The side flips when this slope turns over — on a flip the basket closes and REVERSES to scalp the new side. Smaller = flips faster (whippier); larger = smoother/slower. Default 3.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — timeframe <select id="cfg_DISCROSS_TF"><option>M1</option><option>M5</option><option>M15</option></select>
         <small class="cfgdesc">DI Live Cross only: timeframe for the DMI DI lines. Read on the LIVE (forming) bar so it reacts intrabar like your chart. Default M5.</small></label>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — DI period <input id="cfg_DISCROSS_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — DI period <input id="cfg_DISCROSS_DI_PERIOD" type="number" step="1" min="2" max="100">
         <small class="cfgdesc">DI Live Cross only: period of the DMI DI+/DI− lines. Default 14 (matches the charted indicator). Side = whichever line is on top; it flips the instant the lines cross.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — ADX filter <select id="cfg_DISCROSS_USE_ADX"><option value="false">OFF (flip on every cross)</option><option value="true">ON (only open when trending)</option></select>
         <small class="cfgdesc">DI Live Cross only: OFF (default) = open/flip purely on the DI line cross. ON = only OPEN a new basket when ADX is above the minimum below (keeps it out of dead chop). The ADX filter gates OPENS only — a cross ALWAYS closes an open basket either way.</small></label>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — ADX minimum <input id="cfg_DISCROSS_ADX_MIN" type="number" step="1" min="0" max="100"></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — ADX minimum <input id="cfg_DISCROSS_ADX_MIN" type="number" step="1" min="0" max="100">
         <small class="cfgdesc">DI Live Cross only: used only when the ADX filter above is ON — new baskets open only while ADX exceeds this. Default 20.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — exit mode <select id="cfg_DISCROSS_FLAT_ON_TURN"><option value="false">FLIP (reverse to the other side on a turn)</option><option value="true">FLAT (close & sit out until a line rises)</option></select>
         <small class="cfgdesc">DI Live Cross only. FLIP (default) = on a cross/turn, close and reverse to the opposite side. FLAT (the momentum-gate idea) = only hold a basket while the DOMINANT DI line is RISING; when it turns down, close and go FLAT — do NOT flip. Stay out (no new baskets) until a DI line is rising again, then trade that side (green rising → BUY, red rising → SELL). FLAT overrides turn-flip / confirm-both-lines / flip-cooldown below. Idea: sit out the choppy turning zones instead of flip-flopping through them.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — flip on leading-line turn <select id="cfg_DISCROSS_TURN_FLIP"><option value="true">ON (flip when the on-top line peaks)</option><option value="false">OFF (flip only on a cross)</option></select>
         <small class="cfgdesc">DI Live Cross only: ON (default) = also flip the moment the LEADING line (whichever is on top) reverses its own direction — red on top stops rising and starts falling → flip to BUY, BEFORE the lines cross. Catches the peak/trough early. OFF = flip only when the two lines actually cross (later, but steadier).</small></label>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — turn sensitivity (candles) <input id="cfg_DISCROSS_TURN_BARS" type="number" step="1" min="1" max="20"></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — turn sensitivity (candles) <input id="cfg_DISCROSS_TURN_BARS" type="number" step="1" min="1" max="20">
         <small class="cfgdesc">DI Live Cross only: how many candles back the bot looks to tell if the leading line is going up or down, for the turn-flip above. FEWER candles = MORE sensitive (flips on the smallest wiggle); MORE candles = less sensitive (waits for a clearer peak/turn). Default 2.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — confirm with both lines <select id="cfg_DISCROSS_CONFIRM_CONVERGE"><option value="false">OFF (flip on the top line alone)</option><option value="true">ON (both lines must converge)</option></select>
         <small class="cfgdesc">DI Live Cross only, applies to the turn-flip: OFF (default) = flip as soon as the top line rolls over. ON = ALSO require the other (bottom) line to turn TOWARD it — red on top turns down AND green turns up → flip; if green just keeps falling while red dips, HOLD (no flip). Fewer, better-confirmed flips; less whipsaw, but a touch later.</small></label>
       <label data-cfgstrat="di_cross_scalp">DI Cross — de-risk unconfirmed turn <select id="cfg_DISCROSS_CAUTION_TRIM"><option value="false">OFF (keep stacking to max legs)</option><option value="true">ON (cap legs when a turn isn't confirmed)</option></select>
         <small class="cfgdesc">DI Live Cross only. The caution case: the top line rolls over against your basket but the bottom line does NOT converge (they keep running the same way — a possible reversal building). When ON, the basket stops adding legs and is capped at the leg count below, so less size is carried into that building move. It does NOT close legs already open (the engine closes whole baskets) — it just freezes growth until the lines resolve (flip or re-align).</small></label>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — caution leg cap <input id="cfg_DISCROSS_CAUTION_LEGS" type="number" step="1" min="1" max="20"></label>
-        <small class="cfgdesc">Max legs allowed while in that caution window (used only when de-risk is ON). Default 2. Lower = more cautious (carry less size into a possible reversal); must be ≤ the strategy's max legs (6).</small>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — reopen cooldown (seconds) <input id="cfg_DISCROSS_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600"></label>
-        <small class="cfgdesc">DI Live Cross only — the DE-CHURN control. After ANY basket closes (target / flip / flat / stop), WAIT this many seconds before opening a new basket. 0 = reopen immediately (default). This attacks the open → +$2 target → instant-reopen cycle that generates most of the churn/spread-bleed. Higher = far fewer baskets, but you may miss the first part of a fresh move.</small>
-      <label data-cfgstrat="di_cross_scalp">DI Cross — flip cooldown (seconds) <input id="cfg_DISCROSS_FLIP_COOLDOWN" type="number" step="1" min="0" max="3600"></label>
-        <small class="cfgdesc">DI Live Cross only — the DE-WHIPSAW control. The opposite (flip) signal must hold continuously this many SECONDS on the live bar before the basket actually flips. 0 = off (flip the instant the line crosses/turns — pure repaint, whipsaws hard on real ticks). A wiggle that reverts before the time is up resets the timer, so only a sustained turn flips. While a flip is pending the basket freezes (no new legs; the +$2 target / stop still close it). Higher = fewer whipsaw flips but a later, laggier flip.</small>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — caution leg cap <input id="cfg_DISCROSS_CAUTION_LEGS" type="number" step="1" min="1" max="20">
+        <small class="cfgdesc">Max legs allowed while in that caution window (used only when de-risk is ON). Default 2. Lower = more cautious (carry less size into a possible reversal); must be ≤ the strategy's max legs (6).</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — reopen cooldown (seconds) <input id="cfg_DISCROSS_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600">
+        <small class="cfgdesc">DI Live Cross only — the DE-CHURN control. After ANY basket closes (target / flip / flat / stop), WAIT this many seconds before opening a new basket. 0 = reopen immediately (default). This attacks the open → +$2 target → instant-reopen cycle that generates most of the churn/spread-bleed. Higher = far fewer baskets, but you may miss the first part of a fresh move.</small></label>
+      <label data-cfgstrat="di_cross_scalp">DI Cross — flip cooldown (seconds) <input id="cfg_DISCROSS_FLIP_COOLDOWN" type="number" step="1" min="0" max="3600">
+        <small class="cfgdesc">DI Live Cross only — the DE-WHIPSAW control. The opposite (flip) signal must hold continuously this many SECONDS on the live bar before the basket actually flips. 0 = off (flip the instant the line crosses/turns — pure repaint, whipsaws hard on real ticks). A wiggle that reverts before the time is up resets the timer, so only a sustained turn flips. While a flip is pending the basket freezes (no new legs; the +$2 target / stop still close it). Higher = fewer whipsaw flips but a later, laggier flip.</small></label>
       <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — timeframe <select id="cfg_DIFLAT_TF"><option>M1</option><option>M5</option><option>M15</option></select>
         <small class="cfgdesc">DI Live Cross FLAT only — timeframe for the DMI lines. M15 (default) tested best (slower bars = far less whipsaw).</small></label>
-      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — DI period <input id="cfg_DIFLAT_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
-        <small class="cfgdesc">DI Live Cross FLAT only — DMI DI-line period (14 matches the charted indicator).</small>
-      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — turn sensitivity (candles) <input id="cfg_DIFLAT_TURN_BARS" type="number" step="1" min="1" max="20"></label>
-        <small class="cfgdesc">DI Live Cross FLAT only — candles over which the dominant line's slope is judged rising/falling. FEWER = more sensitive (closes to flat on the smallest dip); MORE = steadier (waits for a clearer turn). Default 2.</small>
-      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — reopen cooldown (seconds) <input id="cfg_DIFLAT_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600"></label>
-        <small class="cfgdesc">DI Live Cross FLAT only — wait this many seconds after a basket closes before opening the next. 0 = reopen at once (default; tested best when paired with a daily profit target). Higher = fewer baskets.</small>
+      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — DI period <input id="cfg_DIFLAT_DI_PERIOD" type="number" step="1" min="2" max="100">
+        <small class="cfgdesc">DI Live Cross FLAT only — DMI DI-line period (14 matches the charted indicator).</small></label>
+      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — turn sensitivity (candles) <input id="cfg_DIFLAT_TURN_BARS" type="number" step="1" min="1" max="20">
+        <small class="cfgdesc">DI Live Cross FLAT only — candles over which the dominant line's slope is judged rising/falling. FEWER = more sensitive (closes to flat on the smallest dip); MORE = steadier (waits for a clearer turn). Default 2.</small></label>
+      <label data-cfgstrat="di_cross_flat di_cross_recovery">DI Cross FLAT — reopen cooldown (seconds) <input id="cfg_DIFLAT_REOPEN_COOLDOWN" type="number" step="1" min="0" max="3600">
+        <small class="cfgdesc">DI Live Cross FLAT only — wait this many seconds after a basket closes before opening the next. 0 = reopen at once (default; tested best when paired with a daily profit target). Higher = fewer baskets.</small></label>
       <label data-cfgstrat="di_cross_flat">DI Cross FLAT — ADX filter <select id="cfg_DIFLAT_USE_ADX"><option value="false">OFF (trade whenever a line is rising)</option><option value="true">ON (only open when ADX is high)</option></select>
         <small class="cfgdesc">DI Live Cross FLAT only — OFF (default) opens whenever the dominant line is rising. ON only opens a new basket while ADX exceeds the minimum below (keeps it out of dead chop). Gates OPENS only.</small></label>
-      <label data-cfgstrat="di_cross_flat">DI Cross FLAT — ADX minimum <input id="cfg_DIFLAT_ADX_MIN" type="number" step="1" min="0" max="100"></label>
-        <small class="cfgdesc">DI Live Cross FLAT only — used only when the ADX filter above is ON. New baskets open only while ADX exceeds this. Default 20.</small>
-      <label data-cfgstrat="di_cross_flat">DI Cross FLAT — baskets per rising run <input id="cfg_DIFLAT_MAX_PER_RUN" type="number" step="1" min="0" max="20"></label>
-        <small class="cfgdesc">DI Live Cross FLAT only — the DE-CHURN lever that tested best. Max BASKETS to open in one rising-momentum leg: 1 (default) = take a single basket per rising phase, then stay flat until the line turns and a NEW rise begins; 2 = allow two; 0 = unlimited (keep re-opening while it rises). A basket still stacks its own 3–6 legs — this caps the number of baskets, not legs. Use this INSTEAD of a daily profit target (they fight — a daily target needs many small baskets to fill).</small>
-      <label data-cfgstrat="di_cross_recovery">DI Recovery — session start (PKT hour) <input id="cfg_DIREC_START_HOUR" type="number" step="1" min="0" max="23"></label>
-        <small class="cfgdesc">DI Live Cross Recovery only — the hour (Pakistan time, UTC+5) to START opening baskets each day. 8 = 8am PKT. Nothing opens before this.</small>
-      <label data-cfgstrat="di_cross_recovery">DI Recovery — force-flat at (PKT hour) <input id="cfg_DIREC_FLAT_HOUR" type="number" step="1" min="1" max="24"></label>
-        <small class="cfgdesc">DI Live Cross Recovery only — the hour (PKT) to FORCE-FLAT: close everything (win or lose) and stop for the day, so no stuck recovery is carried into the risky afternoon/news. 14 = 2pm PKT (tested best). 24 = never force-flat (dangerous — the full −$287 drawdown). Keep a tight morning window.</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — exit mode <select id="cfg_MAMBA_EXIT_MODE"><option value="rr">RR target only</option><option value="ride">Ride to opposite breakout only</option><option value="both">Both — whichever first</option></select></label>
-        <small class="cfgdesc">Mamba 1-min Breakout only — how a position exits. RR = take the fixed 1:RR target. Ride = hold until the opposite 1m breakout (ride the move). Both = close on whichever comes first. The tight stop always applies. (Testing: all three land at a breakeven ~PF 1.0 — demo only.)</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — reward:risk (RR) <input id="cfg_MAMBA_RR" type="number" step="0.5" min="0.5" max="20"></label>
-        <small class="cfgdesc">Mamba — the fixed target = this × the stop distance (used in RR and Both modes). 4 = 1:4. Bigger RR = fewer, bigger wins.</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — breakout lookback (bars) <input id="cfg_MAMBA_K" type="number" step="1" min="3" max="60"></label>
-        <small class="cfgdesc">Mamba — the 1m close must break the highest high / lowest low of the prior this-many 1m bars. 15 = default.</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — stop size (× ATR) <input id="cfg_MAMBA_STOP_ATR" type="number" step="0.1" min="0.1" max="10"></label>
-        <small class="cfgdesc">Mamba — the tight stop = this × ATR(14) on the 1m timeframe. 1.5 = default.</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — session start (PKT hour) <input id="cfg_MAMBA_START_HOUR" type="number" step="1" min="0" max="23"></label>
-        <small class="cfgdesc">Mamba — the hour (Pakistan time, UTC+5) to START taking entries. 8 = 8am PKT (London open). The 8am–2pm PKT (London) window lifts PF from ~1.0 all-hours to ~1.3, because gold breakouts follow through in London and false-break in the Asian/US-afternoon chop. Set 0 (with force-flat 24) for all hours.</small>
-      <label data-cfgstrat="mamba_breakout">Mamba — force-flat at (PKT hour) <input id="cfg_MAMBA_FLAT_HOUR" type="number" step="1" min="1" max="24"></label>
-        <small class="cfgdesc">Mamba — the hour (PKT) to FORCE-FLAT (close any open trade) and stop opening for the day. 14 = 2pm PKT (tested best). 24 = never (all-hours, breakeven). Pair with the engine daily profit target ($15 tested best).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — Lot_start <input id="cfg_GRIDH_LOT_START" type="number" step="0.01" min="0.01" max="100"></label>
-        <small class="cfgdesc">⚠️ Grid Hunter (ACCOUNT-KILLER replica of Gold Hunter V9, DEMO ONLY). EA "Lot_start" — base lot per leg. 0.01 = EA default.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — Lot_multiplier <input id="cfg_GRIDH_LOT_MULT" type="number" step="0.1" min="1" max="10"></label>
-        <small class="cfgdesc">EA "Lot_multiplier" — 1.0 = flat lot (EA default). &gt;1 = martingale (lot grows each leg = far more dangerous).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — Take_profit_combined_in_pips <input id="cfg_GRIDH_TP_PIPS" type="number" step="1" min="1" max="100000"></label>
-        <small class="cfgdesc">EA "Take_profit_combined_in_pips" — combined profit (in pips) at which a side closes its whole basket and re-seeds. 420 = EA default (= ~$0.42 at pip 0.001 → fast churn).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — Pip_step_in_pips <input id="cfg_GRIDH_STEP_PIPS" type="number" step="1" min="1" max="100000"></label>
-        <small class="cfgdesc">EA "Pip_step_in_pips" — adverse move (in pips) before adding a leg to a side. 1020 = EA default (= ~$1.02 at pip 0.001).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — Max_orders (per side) <input id="cfg_GRIDH_MAX_ORDERS" type="number" step="1" min="1" max="500"></label>
-        <small class="cfgdesc">EA "Max_orders" — leg cap per side. 10 = current EA value (unbounded risk = higher caps blow up faster).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — pip value (price per pip) <input id="cfg_GRIDH_PIP_VALUE" type="number" step="0.0001" min="0.00001" max="10"></label>
-        <small class="cfgdesc">Converts the EA's "pips" to price for this symbol. 3-digit XAUUSDm = 0.001 (so TP 420 = $0.42, step 1020 = $1.02). Lower it if the real EA churns faster than this replica.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — add mode <select id="cfg_GRIDH_SPAM"><option value="true">SPAM (every tick, up to Max_orders) — the real EA</option><option value="false">STEP (add only on a Pip_step move)</option></select></label>
-        <small class="cfgdesc">How fast it opens legs. SPAM = the decoded real EA (adds up to Max_orders per side on every tick, ~every 280ms). STEP = a proper grid (adds only after a Pip_step adverse move).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — take-profit mode <select id="cfg_GRIDH_PER_LEG_TP"><option value="true">PER-LEG (close each leg at its own TP) — the real EA</option><option value="false">COMBINED (close a whole side at a combined TP)</option></select></label>
-        <small class="cfgdesc">PER-LEG = the real EA (closes each position at its own small profit, median +$0.19, 66% win). COMBINED = close a side when its total profit hits the target.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — per-side stop ($, 0 = off) <input id="cfg_GRIDH_BASKET_STOP" type="number" step="1" max="0"></label>
-        <small class="cfgdesc">Grid Hunter — "bound it later" knob: cut a side when its combined loss hits this (NEGATIVE $). 0 = OFF = raw EA (unbounded). Adding a stop removes the fake returns (reveals PF ~0.7).</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — session start (PKT hour) <input id="cfg_GRIDH_START_HOUR" type="number" step="1" min="0" max="23"></label>
-        <small class="cfgdesc">Grid Hunter — optional PKT session start. 0 (with force-flat 24) = all hours = raw EA.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — force-flat at (PKT hour) <input id="cfg_GRIDH_FLAT_HOUR" type="number" step="1" min="1" max="24"></label>
-        <small class="cfgdesc">Grid Hunter — optional PKT force-flat hour. 24 = never = raw EA. (In testing a window only DELAYS the blow-up, it doesn't prevent it.)</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — direction mode <select id="cfg_GRIDH_DIR_MODE"><option value="auto">AUTO (prev swing H/L breakout + EMA) — the decoded EA</option><option value="buy">BUY only (force one side)</option><option value="sell">SELL only (force one side)</option></select></label>
-        <small class="cfgdesc">How the ONE committed side is chosen — the real EA never hedges (3954 live opens were 100% one side). AUTO = break of the previous swing HIGH while price is above the EMA → commit BUY; break of the previous swing LOW while below the EMA → commit SELL; no clean break → stay flat. BUY/SELL = force one side like an EA set that way. The side is HELD until the basket goes flat, then re-picked.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — signal timeframe <select id="cfg_GRIDH_SIGNAL_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select></label>
-        <small class="cfgdesc">Timeframe for the swing high/low + EMA that pick the side (AUTO only). M5 = default.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — EMA trend period <input id="cfg_GRIDH_EMA_PERIOD" type="number" step="1" min="2" max="500"></label>
-        <small class="cfgdesc">EMA on the signal timeframe. AUTO commits BUY only while price is ABOVE it and SELL only while BELOW it, so the one side stays aligned with the trend. 50 = default.</small>
-      <label data-cfgstrat="grid_hunter">Grid Hunter — swing strength (bars each side) <input id="cfg_GRIDH_SWING_STRENGTH" type="number" step="1" min="1" max="10"></label>
-        <small class="cfgdesc">Fractal strength: a swing high/low needs this many bars lower/higher on EACH side to count. Higher = fewer, more significant swings (later but cleaner breakouts). 2 = default.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — signal timing <select id="cfg_STAIV2_SIGNAL_MODE"><option value="close">Candle close (confirmed, non-repaint)</option><option value="intrabar">Intrabar (live flash, like the indicator)</option></select></label>
-        <small class="cfgdesc">When a stop-cross counts as a signal. CLOSE = act on the confirmed bar close (matches the indicator's permanent signals, no repaint). INTRABAR = act the instant live price crosses the stop (the indicator's live flash) — earlier but it can repaint/whipsaw.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — structure <select id="cfg_STAIV2_STRUCTURE"><option value="single">Single position</option><option value="basket">Basket (stack legs)</option></select></label>
-        <small class="cfgdesc">SINGLE = one position per signal (positive-skew friendly). BASKET = stack up to the leg count below, closing the whole basket at the fixed target.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: stop must be STEPPING <select id="cfg_STAIV2_REQUIRE_STEP"><option value="true">ON (skip flat / chop)</option><option value="false">OFF</option></select></label>
-        <small class="cfgdesc">ON = only OPEN while the trailing stop is stepping in the trade's direction (price making new extremes). Skips flat/consolidation bars where a fresh entry tends to get caught by a reversal. Never blocks an exit.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: DI confirmation <select id="cfg_STAIV2_DI_FILTER"><option value="true">ON</option><option value="false">OFF</option></select></label>
-        <small class="cfgdesc">ON = only OPEN when the DMI gap is widening in the trade's direction (the trend's own DI line strengthening, not rolling over). Blocks the case where the stop says "sell" at the lows while sellers are already exhausting. Entries only.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI timeframe <select id="cfg_STAIV2_DI_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select></label>
-        <small class="cfgdesc">Timeframe for the DI confirmation (used only when DI confirmation is ON). M5 = default.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI period <input id="cfg_STAIV2_DI_PERIOD" type="number" step="1" min="2" max="100"></label>
-        <small class="cfgdesc">DMI DI+/DI- period for the confirmation. 14 = default (matches the charted indicator).</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — basket legs <input id="cfg_STAIV2_MAX_LEGS" type="number" step="1" min="1" max="20"></label>
-        <small class="cfgdesc">Legs per basket (only used when structure = basket). 6 = default. Exit is the standard Basket profit target / Basket stop / Trailing above — NOT the flip.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — flat-section reversion <select id="cfg_STAIV2_FLAT_REVERSION"><option value="off">OFF (sit out when the stop is flat)</option><option value="converge">CONVERGENCE (lines come together → fade the trend)</option><option value="cross">CROSS (lines actually cross → trade the new side)</option></select></label>
-        <small class="cfgdesc">When the stop is FLAT (stepping filter would sit out), instead open a reversion trade. CONVERGENCE = open a COUNTERTREND fade once the DMI DI+/DI- lines come CLOSE together (within the gap below) AND are still narrowing. CROSS = wait for the lines to actually CROSS, then trade the side taking control. Countertrend/experimental — validate by backtest before trusting live. OFF = just wait (default).</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI convergence gap <input id="cfg_STAIV2_DI_CONVERGE_GAP" type="number" step="0.5" min="0.1" max="100"></label>
-        <small class="cfgdesc">CONVERGENCE mode only: the |DI+ − DI−| below which the lines count as "converged". Smaller = stricter (lines must be nearly touching). 8 = default. Unused in CROSS / OFF.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — trailing exit <select id="cfg_STAIV2_TRAIL"><option value="off">OFF (use the fixed Basket target/stop)</option><option value="dollar">DOLLAR give-back (banks near the peak — RECOMMENDED)</option><option value="chandelier">CHANDELIER (ATR trail — blows out in high ATR)</option></select></label>
-        <small class="cfgdesc">Replaces the fixed +$ target with a trailing stop. DOLLAR = once floating profit peaks past the ARM, close if it falls GIVE below that peak (floored at FLOOR, never a loss). Banks a +$10 peak at ~peak−give regardless of volatility — tested best. CHANDELIER = ATR trail; WARNING: at high ATR (gold M5 ATR hit $9.68, so 3×ATR=$29) it is wider than a scalp's move and lets a winner ride back to a loss — use DOLLAR instead. The Basket stop is the hard backstop. OFF = fixed Basket target/stop.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — dollar trail: arm ($) <input id="cfg_STAIV2_TRAIL_ARM" type="number" step="0.25" min="0.1"></label>
-        <small class="cfgdesc">DOLLAR trail only: floating profit ($) that ARMS the trail. 1 = tested best (gold, London window). Below this it just rides to the Basket stop.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — dollar trail: give-back ($) <input id="cfg_STAIV2_TRAIL_GIVE" type="number" step="0.25" min="0.05"></label>
-        <small class="cfgdesc">DOLLAR trail only: how much $ the profit may fall from its peak before it closes. 0.75 = tested best. So a +$10 peak banks ~+$9.25.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — dollar trail: floor ($) <input id="cfg_STAIV2_TRAIL_FLOOR" type="number" step="0.25" min="0"></label>
-        <small class="cfgdesc">DOLLAR trail only: minimum locked profit ($) once armed — the trade can never close below this once it has armed, so a winner is never given back to a loss. 0.25 = default.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — chandelier ATR × <input id="cfg_STAIV2_CHAND_MULT" type="number" step="0.25" min="0.1" max="20"></label>
-        <small class="cfgdesc">CHANDELIER only: trail distance = this × ATR behind the peak. 3 = tested on historical gold, but in high live ATR it blows out — prefer DOLLAR.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — chandelier ATR period <input id="cfg_STAIV2_CHAND_PERIOD" type="number" step="1" min="2" max="100"></label>
-        <small class="cfgdesc">ATR period for the chandelier, on the signal timeframe. 14 = default.</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — session start (PKT hour) <input id="cfg_STAIV2_START_HOUR" type="number" step="1" min="0" max="23"></label>
-        <small class="cfgdesc">Hour (Pakistan time, UTC+5) to START opening. Nothing opens before this. 0 with force-flat 24 = all hours (window off). Set 8 for the 8am–2pm London window (backtest: turns the config from losing to positive).</small>
-      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — force-flat at (PKT hour) <input id="cfg_STAIV2_FLAT_HOUR" type="number" step="1" min="1" max="24"></label>
-        <small class="cfgdesc">Hour (PKT) to FORCE-FLAT (close everything) and stop for the day. 14 = 2pm PKT. 24 = never. Use 8 / 14 together for the London window.</small>
+      <label data-cfgstrat="di_cross_flat">DI Cross FLAT — ADX minimum <input id="cfg_DIFLAT_ADX_MIN" type="number" step="1" min="0" max="100">
+        <small class="cfgdesc">DI Live Cross FLAT only — used only when the ADX filter above is ON. New baskets open only while ADX exceeds this. Default 20.</small></label>
+      <label data-cfgstrat="di_cross_flat">DI Cross FLAT — baskets per rising run <input id="cfg_DIFLAT_MAX_PER_RUN" type="number" step="1" min="0" max="20">
+        <small class="cfgdesc">DI Live Cross FLAT only — the DE-CHURN lever that tested best. Max BASKETS to open in one rising-momentum leg: 1 (default) = take a single basket per rising phase, then stay flat until the line turns and a NEW rise begins; 2 = allow two; 0 = unlimited (keep re-opening while it rises). A basket still stacks its own 3–6 legs — this caps the number of baskets, not legs. Use this INSTEAD of a daily profit target (they fight — a daily target needs many small baskets to fill).</small></label>
+      <label data-cfgstrat="di_cross_recovery">DI Recovery — session start (PKT hour) <input id="cfg_DIREC_START_HOUR" type="number" step="1" min="0" max="23">
+        <small class="cfgdesc">DI Live Cross Recovery only — the hour (Pakistan time, UTC+5) to START opening baskets each day. 8 = 8am PKT. Nothing opens before this.</small></label>
+      <label data-cfgstrat="di_cross_recovery">DI Recovery — force-flat at (PKT hour) <input id="cfg_DIREC_FLAT_HOUR" type="number" step="1" min="1" max="24">
+        <small class="cfgdesc">DI Live Cross Recovery only — the hour (PKT) to FORCE-FLAT: close everything (win or lose) and stop for the day, so no stuck recovery is carried into the risky afternoon/news. 14 = 2pm PKT (tested best). 24 = never force-flat (dangerous — the full −$287 drawdown). Keep a tight morning window.</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — exit mode <select id="cfg_MAMBA_EXIT_MODE"><option value="rr">RR target only</option><option value="ride">Ride to opposite breakout only</option><option value="both">Both — whichever first</option></select>
+        <small class="cfgdesc">Mamba 1-min Breakout only — how a position exits. RR = take the fixed 1:RR target. Ride = hold until the opposite 1m breakout (ride the move). Both = close on whichever comes first. The tight stop always applies. (Testing: all three land at a breakeven ~PF 1.0 — demo only.)</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — reward:risk (RR) <input id="cfg_MAMBA_RR" type="number" step="0.5" min="0.5" max="20">
+        <small class="cfgdesc">Mamba — the fixed target = this × the stop distance (used in RR and Both modes). 4 = 1:4. Bigger RR = fewer, bigger wins.</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — breakout lookback (bars) <input id="cfg_MAMBA_K" type="number" step="1" min="3" max="60">
+        <small class="cfgdesc">Mamba — the 1m close must break the highest high / lowest low of the prior this-many 1m bars. 15 = default.</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — stop size (× ATR) <input id="cfg_MAMBA_STOP_ATR" type="number" step="0.1" min="0.1" max="10">
+        <small class="cfgdesc">Mamba — the tight stop = this × ATR(14) on the 1m timeframe. 1.5 = default.</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — session start (PKT hour) <input id="cfg_MAMBA_START_HOUR" type="number" step="1" min="0" max="23">
+        <small class="cfgdesc">Mamba — the hour (Pakistan time, UTC+5) to START taking entries. 8 = 8am PKT (London open). The 8am–2pm PKT (London) window lifts PF from ~1.0 all-hours to ~1.3, because gold breakouts follow through in London and false-break in the Asian/US-afternoon chop. Set 0 (with force-flat 24) for all hours.</small></label>
+      <label data-cfgstrat="mamba_breakout">Mamba — force-flat at (PKT hour) <input id="cfg_MAMBA_FLAT_HOUR" type="number" step="1" min="1" max="24">
+        <small class="cfgdesc">Mamba — the hour (PKT) to FORCE-FLAT (close any open trade) and stop opening for the day. 14 = 2pm PKT (tested best). 24 = never (all-hours, breakeven). Pair with the engine daily profit target ($15 tested best).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — Lot_start <input id="cfg_GRIDH_LOT_START" type="number" step="0.01" min="0.01" max="100">
+        <small class="cfgdesc">⚠️ Grid Hunter (ACCOUNT-KILLER replica of Gold Hunter V9, DEMO ONLY). EA "Lot_start" — base lot per leg. 0.01 = EA default.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — Lot_multiplier <input id="cfg_GRIDH_LOT_MULT" type="number" step="0.1" min="1" max="10">
+        <small class="cfgdesc">EA "Lot_multiplier" — 1.0 = flat lot (EA default). &gt;1 = martingale (lot grows each leg = far more dangerous).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — Take_profit_combined_in_pips <input id="cfg_GRIDH_TP_PIPS" type="number" step="1" min="1" max="100000">
+        <small class="cfgdesc">EA "Take_profit_combined_in_pips" — combined profit (in pips) at which a side closes its whole basket and re-seeds. 420 = EA default (= ~$0.42 at pip 0.001 → fast churn).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — Pip_step_in_pips <input id="cfg_GRIDH_STEP_PIPS" type="number" step="1" min="1" max="100000">
+        <small class="cfgdesc">EA "Pip_step_in_pips" — adverse move (in pips) before adding a leg to a side. 1020 = EA default (= ~$1.02 at pip 0.001).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — Max_orders (per side) <input id="cfg_GRIDH_MAX_ORDERS" type="number" step="1" min="1" max="500">
+        <small class="cfgdesc">EA "Max_orders" — leg cap per side. 10 = current EA value (unbounded risk = higher caps blow up faster).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — pip value (price per pip) <input id="cfg_GRIDH_PIP_VALUE" type="number" step="0.0001" min="0.00001" max="10">
+        <small class="cfgdesc">Converts the EA's "pips" to price for this symbol. 3-digit XAUUSDm = 0.001 (so TP 420 = $0.42, step 1020 = $1.02). Lower it if the real EA churns faster than this replica.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — add mode <select id="cfg_GRIDH_SPAM"><option value="true">SPAM (every tick, up to Max_orders) — the real EA</option><option value="false">STEP (add only on a Pip_step move)</option></select>
+        <small class="cfgdesc">How fast it opens legs. SPAM = the decoded real EA (adds up to Max_orders per side on every tick, ~every 280ms). STEP = a proper grid (adds only after a Pip_step adverse move).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — take-profit mode <select id="cfg_GRIDH_PER_LEG_TP"><option value="true">PER-LEG (close each leg at its own TP) — the real EA</option><option value="false">COMBINED (close a whole side at a combined TP)</option></select>
+        <small class="cfgdesc">PER-LEG = the real EA (closes each position at its own small profit, median +$0.19, 66% win). COMBINED = close a side when its total profit hits the target.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — per-side stop ($, 0 = off) <input id="cfg_GRIDH_BASKET_STOP" type="number" step="1" max="0">
+        <small class="cfgdesc">Grid Hunter — "bound it later" knob: cut a side when its combined loss hits this (NEGATIVE $). 0 = OFF = raw EA (unbounded). Adding a stop removes the fake returns (reveals PF ~0.7).</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — session start (PKT hour) <input id="cfg_GRIDH_START_HOUR" type="number" step="1" min="0" max="23">
+        <small class="cfgdesc">Grid Hunter — optional PKT session start. 0 (with force-flat 24) = all hours = raw EA.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — force-flat at (PKT hour) <input id="cfg_GRIDH_FLAT_HOUR" type="number" step="1" min="1" max="24">
+        <small class="cfgdesc">Grid Hunter — optional PKT force-flat hour. 24 = never = raw EA. (In testing a window only DELAYS the blow-up, it doesn't prevent it.)</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — direction mode <select id="cfg_GRIDH_DIR_MODE"><option value="auto">AUTO (prev swing H/L breakout + EMA) — the decoded EA</option><option value="buy">BUY only (force one side)</option><option value="sell">SELL only (force one side)</option></select>
+        <small class="cfgdesc">How the ONE committed side is chosen — the real EA never hedges (3954 live opens were 100% one side). AUTO = break of the previous swing HIGH while price is above the EMA → commit BUY; break of the previous swing LOW while below the EMA → commit SELL; no clean break → stay flat. BUY/SELL = force one side like an EA set that way. The side is HELD until the basket goes flat, then re-picked.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — signal timeframe <select id="cfg_GRIDH_SIGNAL_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
+        <small class="cfgdesc">Timeframe for the swing high/low + EMA that pick the side (AUTO only). M5 = default.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — EMA trend period <input id="cfg_GRIDH_EMA_PERIOD" type="number" step="1" min="2" max="500">
+        <small class="cfgdesc">EMA on the signal timeframe. AUTO commits BUY only while price is ABOVE it and SELL only while BELOW it, so the one side stays aligned with the trend. 50 = default.</small></label>
+      <label data-cfgstrat="grid_hunter">Grid Hunter — swing strength (bars each side) <input id="cfg_GRIDH_SWING_STRENGTH" type="number" step="1" min="1" max="10">
+        <small class="cfgdesc">Fractal strength: a swing high/low needs this many bars lower/higher on EACH side to count. Higher = fewer, more significant swings (later but cleaner breakouts). 2 = default.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — signal timing <select id="cfg_STAIV2_SIGNAL_MODE"><option value="close">Candle close (confirmed, non-repaint)</option><option value="intrabar">Intrabar (live flash, like the indicator)</option></select>
+        <small class="cfgdesc">When a stop-cross counts as a signal. CLOSE = act on the confirmed bar close (matches the indicator's permanent signals, no repaint). INTRABAR = act the instant live price crosses the stop (the indicator's live flash) — earlier but it can repaint/whipsaw.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — structure <select id="cfg_STAIV2_STRUCTURE"><option value="single">Single position</option><option value="basket">Basket (stack legs)</option></select>
+        <small class="cfgdesc">SINGLE = one position per signal (positive-skew friendly). BASKET = stack up to the leg count below, closing the whole basket at the fixed target.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: stop must be STEPPING <select id="cfg_STAIV2_REQUIRE_STEP"><option value="true">ON (skip flat / chop)</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">ON = only OPEN while the trailing stop is stepping in the trade's direction (price making new extremes). Skips flat/consolidation bars where a fresh entry tends to get caught by a reversal. Never blocks an exit.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — entry: DI confirmation <select id="cfg_STAIV2_DI_FILTER"><option value="true">ON</option><option value="false">OFF</option></select>
+        <small class="cfgdesc">ON = only OPEN when the DMI gap is widening in the trade's direction (the trend's own DI line strengthening, not rolling over). Blocks the case where the stop says "sell" at the lows while sellers are already exhausting. Entries only.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI timeframe <select id="cfg_STAIV2_DI_TF"><option>M1</option><option>M5</option><option>M15</option><option>M30</option><option>H1</option></select>
+        <small class="cfgdesc">Timeframe for the DI confirmation (used only when DI confirmation is ON). M5 = default.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI period <input id="cfg_STAIV2_DI_PERIOD" type="number" step="1" min="2" max="100">
+        <small class="cfgdesc">DMI DI+/DI- period for the confirmation. 14 = default (matches the charted indicator).</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — basket legs <input id="cfg_STAIV2_MAX_LEGS" type="number" step="1" min="1" max="20">
+        <small class="cfgdesc">Legs per basket (only used when structure = basket). 6 = default. Exit is the standard Basket profit target / Basket stop / Trailing above — NOT the flip.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — flat-section reversion <select id="cfg_STAIV2_FLAT_REVERSION"><option value="off">OFF (sit out when the stop is flat)</option><option value="converge">CONVERGENCE (lines come together → fade the trend)</option><option value="cross">CROSS (lines actually cross → trade the new side)</option></select>
+        <small class="cfgdesc">When the stop is FLAT (stepping filter would sit out), instead open a reversion trade. CONVERGENCE = open a COUNTERTREND fade once the DMI DI+/DI- lines come CLOSE together (within the gap below) AND are still narrowing. CROSS = wait for the lines to actually CROSS, then trade the side taking control. Countertrend/experimental — validate by backtest before trusting live. OFF = just wait (default).</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — DI convergence gap <input id="cfg_STAIV2_DI_CONVERGE_GAP" type="number" step="0.5" min="0.1" max="100">
+        <small class="cfgdesc">CONVERGENCE mode only: the |DI+ − DI−| below which the lines count as "converged". Smaller = stricter (lines must be nearly touching). 8 = default. Unused in CROSS / OFF.</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — session start (PKT hour) <input id="cfg_STAIV2_START_HOUR" type="number" step="1" min="0" max="23">
+        <small class="cfgdesc">Hour (Pakistan time, UTC+5) to START opening. Nothing opens before this. 0 with force-flat 24 = all hours (window off). Set 8 for the 8am–2pm London window (backtest: turns the config from losing to positive).</small></label>
+      <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — force-flat at (PKT hour) <input id="cfg_STAIV2_FLAT_HOUR" type="number" step="1" min="1" max="24">
+        <small class="cfgdesc">Hour (PKT) to FORCE-FLAT (close everything) and stop for the day. 14 = 2pm PKT. 24 = never. Use 8 / 14 together for the London window.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -842,7 +837,7 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','GRIDH_DIR_MODE','GRIDH_SIGNAL_TF','GRIDH_EMA_PERIOD','GRIDH_SWING_STRENGTH','STAIV2_SIGNAL_MODE','STAIV2_STRUCTURE','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','STAIV2_DI_TF','STAIV2_DI_PERIOD','STAIV2_MAX_LEGS','STAIV2_FLAT_REVERSION','STAIV2_DI_CONVERGE_GAP','STAIV2_TRAIL','STAIV2_TRAIL_ARM','STAIV2_TRAIL_GIVE','STAIV2_TRAIL_FLOOR','STAIV2_CHAND_MULT','STAIV2_CHAND_PERIOD','STAIV2_START_HOUR','STAIV2_FLAT_HOUR','DRY_RUN'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','GRIDH_DIR_MODE','GRIDH_SIGNAL_TF','GRIDH_EMA_PERIOD','GRIDH_SWING_STRENGTH','STAIV2_SIGNAL_MODE','STAIV2_STRUCTURE','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','STAIV2_DI_TF','STAIV2_DI_PERIOD','STAIV2_MAX_LEGS','STAIV2_FLAT_REVERSION','STAIV2_DI_CONVERGE_GAP','STAIV2_START_HOUR','STAIV2_FLAT_HOUR','DRY_RUN'];
 const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_FLAT_ON_TURN','DIFLAT_USE_ADX','GRIDH_SPAM','GRIDH_PER_LEG_TP','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
@@ -880,15 +875,8 @@ function showStratDesc(){
     const keys=(el.getAttribute('data-cfgstrat')||'').split(' ').filter(Boolean);
     const show = keys.includes(sel.value);
     el.style.display = show ? '' : 'none';
-    // Some help texts sit OUTSIDE their label as a following <small class="cfgdesc">
-    // (the `...></label><small>` pattern). Those have no data-cfgstrat of their own,
-    // so hide/show them in lockstep with their field — otherwise another strategy's
-    // description leaks through while its input is correctly hidden.
-    const sib = el.nextElementSibling;
-    if(sib && sib.classList && sib.classList.contains('cfgdesc')){
-      sib.style.display = show ? '' : 'none';
-    }
   });
+  refreshCfgMore();   // show the "more" toggle only where a now-visible desc overflows
   // Pre-fill the universal override fields with the EFFECTIVE value for this strategy:
   // the override if one is set (>0), else the strategy's OWN default — so you always
   // see what is actually in effect (e.g. $2 for Grid Basket Scalp), not the raw 0.
@@ -917,7 +905,39 @@ async function loadConfig(){
   showStratDesc();   // reflect the current strategy (also pre-fills effective burst/target)
   updateCfgHints();  // make the candle→time hints match the loaded timeframe
   toggleTrail();     // show/hide the trail sub-fields to match the switch
+  initCfgMore();     // add a collapsible "more" toggle to every long description
 }
+// Each config field's help text is clamped to 2 lines so the grid cells stay aligned.
+// A "more ▾" toggle is added after any description and shown only when it actually
+// overflows (and is currently visible for the selected strategy).
+function cfgMoreToggle(ev){
+  ev.preventDefault(); ev.stopPropagation();   // don't let the click reach the label's input
+  const m=ev.currentTarget, d=m.previousElementSibling;
+  const open=d.classList.toggle('expanded');
+  m.textContent=open?'less ▲':'more ▾';
+}
+function initCfgMore(){
+  document.querySelectorAll('.cfggrid .cfgdesc').forEach(d=>{
+    const nx=d.nextElementSibling;
+    if(nx && nx.classList && nx.classList.contains('cfgmore')) return;  // already added
+    const m=document.createElement('span');
+    m.className='cfgmore'; m.textContent='more ▾';
+    m.addEventListener('click', cfgMoreToggle);
+    d.parentNode.insertBefore(m, d.nextSibling);
+  });
+  refreshCfgMore();
+}
+function refreshCfgMore(){
+  document.querySelectorAll('.cfggrid .cfgdesc').forEach(d=>{
+    const m=d.nextElementSibling;
+    if(!m || !m.classList || !m.classList.contains('cfgmore')) return;
+    if(d.classList.contains('expanded')){ m.style.display=''; return; }
+    const over = d.scrollHeight > d.clientHeight + 1;       // clamped text is taller
+    const visible = d.offsetParent !== null;                // not hidden by strategy scope
+    m.style.display = (visible && over) ? '' : 'none';
+  });
+}
+window.addEventListener('resize', refreshCfgMore);
 async function saveConfig(){
   const body={};
   for(const k of CFG_KEYS){

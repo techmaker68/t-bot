@@ -269,15 +269,9 @@ STAIV2_FLAT_REVERSION = "off"  # "off" | "converge" | "cross". When the stop is 
                                # Countertrend/experimental — OFF by default; validate by backtest.
 STAIV2_DI_CONVERGE_GAP = 8.0   # convergence mode: |DI+ - DI-| below which the lines count as
                                # "converged" (and must be narrowing). Smaller = stricter.
-STAIV2_TRAIL        = "off"    # "off" | "chandelier" | "dollar". dollar = $ give-back trail (banks
-                               # near the peak, NEVER gives a winner back to a loss, ATR-immune —
-                               # tested best). chandelier = ATR trail (BLOWS OUT in high ATR: at
-                               # gold ATR ~$9.68, 3xATR=$29 >> a scalp's move). Replaces fixed target.
-STAIV2_CHAND_MULT   = 3.0      # chandelier ATR multiplier (only for mode "chandelier").
-STAIV2_CHAND_PERIOD = 14       # ATR period for the chandelier.
-STAIV2_TRAIL_ARM    = 1.0      # dollar trail: floating profit ($) that ARMS the trail.
-STAIV2_TRAIL_GIVE   = 0.75     # dollar trail: $ profit may fall from its peak before it closes.
-STAIV2_TRAIL_FLOOR  = 0.25     # dollar trail: minimum locked profit ($) once armed (never a loss).
+# Profit exit: v2 uses the GLOBAL 'Trailing Profit' control (BASKET_TRAIL_ARM / _GIVEBACK /
+# _FLOOR / _ENABLED) — no v2-specific trailing knobs. Backtest best (gold, London window):
+# arm 1 / give-back 0.75 / floor 0.25 -> banks a +$10 peak at ~+$9.25, never a loss.
 STAIV2_START_HOUR   = 0        # PKT session start (0-23). 0 with flat 24 = all hours (window off).
 STAIV2_FLAT_HOUR    = 24       # PKT force-flat hour (1-24). 8 / 14 = the London window (8am-2pm PKT).
 # Exit = the STANDARD dashboard basket controls (Basket profit target / Basket stop / Trailing),
@@ -575,12 +569,6 @@ _EDITABLE = {
     "STAIV2_MAX_LEGS":        (int,   lambda v: 1 <= v <= 20,             False),
     "STAIV2_FLAT_REVERSION":  (str,   lambda v: v in ("off","converge","cross"), False),
     "STAIV2_DI_CONVERGE_GAP": (float, lambda v: 0.1 <= v <= 100,          False),
-    "STAIV2_TRAIL":           (str,   lambda v: v in ("off","chandelier","dollar"), False),
-    "STAIV2_CHAND_MULT":      (float, lambda v: 0.1 <= v <= 20,           False),
-    "STAIV2_CHAND_PERIOD":    (int,   lambda v: 2 <= v <= 100,            False),
-    "STAIV2_TRAIL_ARM":       (float, lambda v: 0.1 <= v <= 1000,         False),
-    "STAIV2_TRAIL_GIVE":      (float, lambda v: 0.05 <= v <= 1000,        False),
-    "STAIV2_TRAIL_FLOOR":     (float, lambda v: 0.0 <= v <= 1000,         False),
     "STAIV2_START_HOUR":      (int,   lambda v: 0 <= v <= 23,             False),
     "STAIV2_FLAT_HOUR":       (int,   lambda v: 1 <= v <= 24,             False),
     # Martingale Grid only: progression / grid step / leg cap / scaled-TP base / opt stop.
