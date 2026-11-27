@@ -278,6 +278,34 @@ STAIV2_FLAT_HOUR    = 24       # PKT force-flat hour (1-24). 8 / 14 = the London
 # engine-managed like every other basket. No separate v2 TP/stop.
 
 
+# ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
+# Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
+# reaches prev_high + i·PERC% and its LOW reaches prev_low - i·PERC%, for levels i=0..LEVELS-1.
+# Any strategy can read it via self._breakout_prob(ctx); the engine also stashes it for the dashboard.
+BRKPROB_ENABLED  = True        # compute + show the Breakout-Probability panel on the dashboard
+BRKPROB_TF       = "M5"        # timeframe of the candles it measures (default matches the chart)
+BRKPROB_PERC     = 1.0         # % step per level (1.0 = the original; gold M5 ~0.1 for finer levels)
+BRKPROB_LEVELS   = 5           # number of up/down levels (1-5, like the indicator)
+BRKPROB_LOOKBACK = 5000        # bars accumulated over = the Pine's max_bars_back (match the chart)
+
+
+# ─── DI + Breakout Scalper (brkscalp) — strategy-specific knobs ───
+# Trades the DI lines (live-bar) + the probability meter; many independent 0.01 legs, each +$TP net.
+BRKSCALP_TP          = 0.50    # per-leg net profit to bank ($); each leg closes independently at this
+BRKSCALP_LOSS_MODE   = "flip"  # loss handling: "off" (no stop) | "stop" (per-leg $) | "flip" (close on reverse)
+BRKSCALP_STOP        = -1.0    # per-leg hard stop ($, NEGATIVE) — only used when LOSS_MODE = "stop"
+BRKSCALP_DI_PERIOD   = 14      # DMI DI+/DI- period (14 matches the charted indicator)
+BRKSCALP_SLOPE_BARS  = 2       # bars used to judge the top DI line "rising vs turning down"
+BRKSCALP_CONVERGE_GAP= 8.0     # |DI+ - DI-| below which the lines count as "converging"
+BRKSCALP_PROB_MIN    = 60.0    # probability-meter gate: the matching side must be >= this % (else no trade)
+BRKSCALP_PROB_PERC   = 1.0     # % step for the probability meter on the strategy timeframe
+BRKSCALP_BIDIR       = False   # bidirectional fill: False = all legs share one direction (on a mid-fill
+                               #   flip it stops adding); True = EACH leg opens in the live direction at
+                               #   that tick, so the basket can hold BUY + SELL legs together (needs a
+                               #   HEDGING account — this demo is one). Overrides the "flip" loss mode.
+# N (max concurrent legs) comes from the global "Basket legs" knob (BASKET_BURST); 0 -> default 5.
+
+
 # ─── Martingale Grid (news) — strategy-specific knobs ───
 # Only the "martingale_grid" strategy reads these; every other strategy ignores them.
 #
@@ -445,6 +473,11 @@ EB_GUARD_MOVE = 15.0       # BALANCE GATE: before stepping UP a level, the accou
 # ─────────────────────────────────────────────────────────────────────────────
 
 LOOP_SECONDS = 1           # how often the main loop runs (seconds) — 1s reduces stop overshoot on fast moves
+# OPTIONAL near-tick loop: OFF by default (nothing changes). When ON, the main loop polls much faster
+# (FAST_LOOP_SECONDS) so exits/opens react closer to per-tick — useful for M1 scalping. Isolated: it
+# only shortens the loop sleep; no strategy logic changes. Turn on only for a fast-scalp strategy.
+FAST_LOOP_ENABLED = False   # True = run the loop at FAST_LOOP_SECONDS instead of LOOP_SECONDS
+FAST_LOOP_SECONDS = 0.1     # loop interval when FAST_LOOP_ENABLED (0.02-1.0; ~per-tick polling)
 NEW_BASKET_DELAY_SEC = 2   # wait this many seconds after a basket closes before opening a NEW basket (0 = off; manual orders ignore it)
 
 # MARKET-CLOSED guard (weekends / holidays / feed outages). When the market is
@@ -571,6 +604,25 @@ _EDITABLE = {
     "STAIV2_DI_CONVERGE_GAP": (float, lambda v: 0.1 <= v <= 100,          False),
     "STAIV2_START_HOUR":      (int,   lambda v: 0 <= v <= 23,             False),
     "STAIV2_FLAT_HOUR":       (int,   lambda v: 1 <= v <= 24,             False),
+    # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
+    "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
+    "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
+    "BRKPROB_PERC":           (float, lambda v: 0.01 <= v <= 10,          False),
+    "BRKPROB_LEVELS":         (int,   lambda v: 1 <= v <= 5,              False),
+    "BRKPROB_LOOKBACK":       (int,   lambda v: 50 <= v <= 20000,         False),
+    # DI + Breakout Scalper: per-leg TP / loss mode / stop / DI period / slope / converge / prob gate.
+    "BRKSCALP_TP":            (float, lambda v: 0.05 <= v <= 50,          False),
+    "BRKSCALP_LOSS_MODE":     (str,   lambda v: v in ("off","stop","flip"), False),
+    "BRKSCALP_STOP":          (float, lambda v: -100000 <= v < 0,         False),
+    "BRKSCALP_DI_PERIOD":     (int,   lambda v: 2 <= v <= 100,            False),
+    "BRKSCALP_SLOPE_BARS":    (int,   lambda v: 1 <= v <= 20,             False),
+    "BRKSCALP_CONVERGE_GAP":  (float, lambda v: 0.1 <= v <= 100,          False),
+    "BRKSCALP_PROB_MIN":      (float, lambda v: 0 <= v <= 100,            False),
+    "BRKSCALP_PROB_PERC":     (float, lambda v: 0.01 <= v <= 10,          False),
+    "BRKSCALP_BIDIR":         (bool,  lambda v: True,                     False),
+    # Optional near-tick loop (global; OFF by default).
+    "FAST_LOOP_ENABLED":      (bool,  lambda v: True,                     False),
+    "FAST_LOOP_SECONDS":      (float, lambda v: 0.02 <= v <= 1.0,         False),
     # Martingale Grid only: progression / grid step / leg cap / scaled-TP base / opt stop.
     "MG_PROGRESSION":         (str,   lambda v: v in ("x2","x1.5","linear"), False),
     "MG_GRID_STEP":           (float, lambda v: 0 < v <= 1000,            False),

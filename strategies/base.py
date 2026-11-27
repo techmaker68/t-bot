@@ -493,6 +493,19 @@ class Strategy:
             atr = (atr * (p - 1) + tr) / p
         return atr
 
+    def _breakout_prob(self, ctx, tf="M5", perc=1.0, levels=5, lookback=2000):
+        """Breakout-probability tool (Zeiierman's "Breakout Probability") on completed `tf` bars.
+        Given the LAST candle's colour, returns the historical odds that the NEXT candle's high
+        reaches prev_high + i·perc% and its low reaches prev_low - i·perc%, for levels i=0..levels-1,
+        over the last `lookback` bars. Shared like _dmi so any strategy can use it as a bias filter.
+        Returns the dict from compute_breakout_prob (keys: up[], dn[], bias, profitability, …) or
+        None until there are enough bars. completed bars only -> faithful live and in backtest."""
+        from .breakout_prob import compute_breakout_prob
+        bars = ctx.bars_at(tf, int(lookback))
+        if not bars or len(bars) < 3:
+            return None
+        return compute_breakout_prob(bars, perc=float(perc), levels=int(levels))
+
     @classmethod
     def active_filters(cls):
         """Human-readable list of the shared entry filters this strategy applies,

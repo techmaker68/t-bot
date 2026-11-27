@@ -777,6 +777,25 @@ class TradingEngine:
             except Exception:
                 self.status["strategy_ui"] = {}
 
+        # Breakout Probability (Zeiierman) — a slow-moving historical stat; recompute only
+        # when a NEW bar of its timeframe closes (cheap), stash for the dashboard. Best-effort.
+        if bool(getattr(config, "BRKPROB_ENABLED", True)):
+            try:
+                btf = getattr(config, "BRKPROB_TF", None) or config.TIMEFRAME
+                lb = ctx.bar_at(btf, 0)
+                bt = lb.get("time") if lb else None
+                if bt != getattr(self, "_brk_last_bar", None):
+                    self._brk_last_bar = bt
+                    bp = self.strategy._breakout_prob(
+                        ctx, tf=btf,
+                        perc=float(getattr(config, "BRKPROB_PERC", 1.0) or 1.0),
+                        levels=int(getattr(config, "BRKPROB_LEVELS", 5) or 5),
+                        lookback=int(getattr(config, "BRKPROB_LOOKBACK", 2000) or 2000))
+                    if bp is not None:
+                        self.status["breakout_prob"] = bp
+            except Exception:
+                pass
+
         # Execute the strategy's decision (decide() = evaluate() + shared ADX entry filter).
         decision = self.strategy.decide(ctx)
         if (not self._history_ready
@@ -1132,6 +1151,15 @@ class TradingEngine:
 
     def _sleep(self):
         # Sleep in small slices so the kill switch feels responsive.
-        end = time.time() + config.LOOP_SECONDS
+        # OPTIONAL near-tick loop (OFF by default -> behaves exactly as before): when
+        # FAST_LOOP_ENABLED, run the loop much faster for near-per-tick exits/opens.
+        secs = config.LOOP_SECONDS
+        try:
+            if getattr(config, "FAST_LOOP_ENABLED", False):
+                secs = max(0.02, min(1.0, float(getattr(config, "FAST_LOOP_SECONDS", 0.1) or 0.1)))
+        except (TypeError, ValueError):
+            pass
+        slice_ = min(0.1, secs)
+        end = time.time() + secs
         while time.time() < end and not self.stop_event.is_set():
-            time.sleep(0.1)
+            time.sleep(slice_)

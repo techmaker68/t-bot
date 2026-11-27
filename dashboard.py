@@ -281,6 +281,16 @@ PAGE = """
 </div>
 
 <div class="full">
+  <div class="panel" id="brkpanel">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+      <h2 style="margin:0">Breakout Probability <span id="brkmeta" class="m" style="font-size:11px"></span></h2>
+      <span class="m" style="font-size:11px">odds the NEXT candle tags each level, given the last candle's colour</span>
+    </div>
+    <div id="brkbody" class="m" style="font-size:12px">—</div>
+  </div>
+</div>
+
+<div class="full">
   <div class="panel" id="manual">
     <h2>Manual controls <span id="mstate" style="color:var(--muted)">(start the engine to use)</span></h2>
     <div class="mrow">
@@ -531,6 +541,28 @@ PAGE = """
         <small class="cfgdesc">Hour (Pakistan time, UTC+5) to START opening. Nothing opens before this. 0 with force-flat 24 = all hours (window off). Set 8 for the 8am–2pm London window (backtest: turns the config from losing to positive).</small></label>
       <label data-cfgstrat="supertrend_ai_v2">ST-AI v2 — force-flat at (PKT hour) <input id="cfg_STAIV2_FLAT_HOUR" type="number" step="1" min="1" max="24">
         <small class="cfgdesc">Hour (PKT) to FORCE-FLAT (close everything) and stop for the day. 14 = 2pm PKT. 24 = never. Use 8 / 14 together for the London window.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — per-leg TP ($ net) <input id="cfg_BRKSCALP_TP" type="number" step="0.05" min="0.05" max="50">
+        <small class="cfgdesc">DI + Breakout Scalper only: net profit each independent 0.01 leg banks before reopening. 0.50 = default. (MT5 profit is net of spread.) WARNING: a capped win with no loss cap is a proven negative-skew trap on gold.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — loss handling <select id="cfg_BRKSCALP_LOSS_MODE"><option value="flip">FLIP (close & reverse on a signal flip)</option><option value="stop">STOP (per-leg $ stop)</option><option value="off">OFF (no stop — ride to TP)</option></select>
+        <small class="cfgdesc">DI + Breakout Scalper only: how a LOSING leg exits. FLIP = close all legs when the DI/prob signal reverses, then trade the new side. STOP = cut each leg at the $ stop below. OFF = no stop, a leg only closes at +TP (can ride deep / get stuck — the trap). FLIP is the safest. (FLIP is ignored when Bidirectional fill is ON.)</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — bidirectional fill <select id="cfg_BRKSCALP_BIDIR"><option value="false">OFF (one direction per basket)</option><option value="true">ON (each leg uses the live direction)</option></select>
+        <small class="cfgdesc">DI + Breakout Scalper only: how the per-tick fill reacts when the signal changes mid-fill. OFF = all legs share the basket's original direction; if the signal flips while filling it STOPS adding (holds the open legs). ON = each new leg opens in the direction calculated AT THAT TICK, so if the signal flips after 2 BUY legs the 3rd+ open as SELL — the basket then holds BUY and SELL legs together, each banking +TP independently. Needs a HEDGING account (this demo is one) and overrides the FLIP loss mode.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — per-leg stop ($, neg) <input id="cfg_BRKSCALP_STOP" type="number" step="0.5" max="0">
+        <small class="cfgdesc">DI + Breakout Scalper only: hard per-leg stop (NEGATIVE $), used ONLY when loss handling = STOP. −1.0 = default. Ignored in FLIP / OFF.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — DI period <input id="cfg_BRKSCALP_DI_PERIOD" type="number" step="1" min="2" max="100">
+        <small class="cfgdesc">DI + Breakout Scalper only: DMI DI+/DI− period, read on the LIVE forming bar for near-real-time turns. 14 = default (matches the charted indicator).</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — turn sensitivity (bars) <input id="cfg_BRKSCALP_SLOPE_BARS" type="number" step="1" min="1" max="20">
+        <small class="cfgdesc">DI + Breakout Scalper only: how many bars back the top DI line's slope is judged "rising vs turning down". FEWER = more sensitive (flips earlier/whippier); MORE = steadier. 2 = default.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — converge gap <input id="cfg_BRKSCALP_CONVERGE_GAP" type="number" step="0.5" min="0.1" max="100">
+        <small class="cfgdesc">DI + Breakout Scalper only: the |DI+ − DI−| below which the lines count as "converging" (triggers the fade toward the bottom line). 8 = default.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — probability min (%) <input id="cfg_BRKSCALP_PROB_MIN" type="number" step="1" min="0" max="100">
+        <small class="cfgdesc">DI + Breakout Scalper only: the probability meter on the matching side must be >= this % or NO trade. 60 = default. NOTE: the meter is a near-constant base rate (~67 after green / ~71 after red), so this mostly just requires the last candle to be the trade's colour.</small></label>
+      <label data-cfgstrat="brkscalp">Breakout Scalper — probability % step <input id="cfg_BRKSCALP_PROB_PERC" type="number" step="0.1" min="0.01" max="10">
+        <small class="cfgdesc">DI + Breakout Scalper only: the % step for the probability meter on the strategy timeframe. 1.0 = default (matches the indicator). N (max legs) comes from the global Basket legs knob.</small></label>
+      <label>Near-tick loop <select id="cfg_FAST_LOOP_ENABLED"><option value="false">OFF (normal 1s loop)</option><option value="true">ON (fast / near-tick)</option></select>
+        <small class="cfgdesc">GLOBAL, OFF by default. ON = the engine loop runs much faster (see interval below) so exits/opens react closer to per-tick — useful for M1 scalping. Isolated: it only shortens the loop sleep, no strategy logic changes. Leave OFF unless running a fast scalper.</small></label>
+      <label>Near-tick interval (s) <input id="cfg_FAST_LOOP_SECONDS" type="number" step="0.01" min="0.02" max="1">
+        <small class="cfgdesc">Loop interval (seconds) when Near-tick loop is ON. 0.1 = poll ~10×/sec (≈ per-tick on gold). Lower = faster/more CPU. Ignored when Near-tick loop is OFF.</small></label>
       <label>Order mode <select id="cfg_DRY_RUN"><option value="false">LIVE ORDERS</option><option value="true">DRY-RUN (no orders)</option></select>
         <small class="cfgdesc">LIVE places real demo orders. DRY-RUN logs every decision but sends no orders — safe for watching.</small></label>
     </div>
@@ -837,8 +869,8 @@ async function applyBsI(mode){      // mode = dollar | price | default | off
 }
 const CFG_KEYS=['STRATEGY','SYMBOL','TIMEFRAME','LOT','BASKET_TRAIL_ENABLED',
   'BASKET_TRAIL_ARM','BASKET_TRAIL_GIVEBACK','BASKET_TRAIL_FLOOR',
-  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','GRIDH_DIR_MODE','GRIDH_SIGNAL_TF','GRIDH_EMA_PERIOD','GRIDH_SWING_STRENGTH','STAIV2_SIGNAL_MODE','STAIV2_STRUCTURE','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','STAIV2_DI_TF','STAIV2_DI_PERIOD','STAIV2_MAX_LEGS','STAIV2_FLAT_REVERSION','STAIV2_DI_CONVERGE_GAP','STAIV2_START_HOUR','STAIV2_FLAT_HOUR','DRY_RUN'];
-const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_FLAT_ON_TURN','DIFLAT_USE_ADX','GRIDH_SPAM','GRIDH_PER_LEG_TP','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER'];
+  'DAILY_PROFIT_TARGET','DAILY_LOSS_LIMIT','RANGE_BURST','BASKET_BURST','BASKET_PROFIT_TARGET','TREND_RIDER_STOP','RECENT_RANGE_BURST','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','STAI_STRENGTH_MIN','MG_PROGRESSION','MG_GRID_STEP','MG_MAX_LEGS','MG_BASE_PROFIT','MG_BASKET_STOP','MG_DI_FILTER','MG_DI_THRESH','EB_BASE_LEGS','EB_LEG_STEP','EB_LOT_MULT','EB_BASE_PROFIT','EB_MAX_LEGS','EB_MAX_LOT','EB_BASKET_STOP','EB_RESET_ON_LOSS','EB_GUARD_MOVE','MA200R_TF','MA200R_MA_PERIOD','MA200R_RETEST_LOOK','MA200R_RETEST_ATR','MA200R_STOP_ATR','MA200R_ATR_PERIOD','MA200R_DI_PERIOD','MA200R_DI_GAP','DISCALP_TF','DISCALP_DI_PERIOD','DISCALP_ADX_MIN','DISCALP_SLOPE_BARS','DISCROSS_TF','DISCROSS_DI_PERIOD','DISCROSS_USE_ADX','DISCROSS_ADX_MIN','DISCROSS_TURN_FLIP','DISCROSS_TURN_BARS','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_CAUTION_LEGS','DISCROSS_FLIP_COOLDOWN','DISCROSS_FLAT_ON_TURN','DISCROSS_REOPEN_COOLDOWN','DIFLAT_TF','DIFLAT_DI_PERIOD','DIFLAT_TURN_BARS','DIFLAT_REOPEN_COOLDOWN','DIFLAT_USE_ADX','DIFLAT_ADX_MIN','DIFLAT_MAX_PER_RUN','DIREC_START_HOUR','DIREC_FLAT_HOUR','MAMBA_EXIT_MODE','MAMBA_RR','MAMBA_K','MAMBA_STOP_ATR','MAMBA_START_HOUR','MAMBA_FLAT_HOUR','GRIDH_LOT_START','GRIDH_LOT_MULT','GRIDH_TP_PIPS','GRIDH_STEP_PIPS','GRIDH_MAX_ORDERS','GRIDH_PIP_VALUE','GRIDH_SPAM','GRIDH_PER_LEG_TP','GRIDH_BASKET_STOP','GRIDH_START_HOUR','GRIDH_FLAT_HOUR','GRIDH_DIR_MODE','GRIDH_SIGNAL_TF','GRIDH_EMA_PERIOD','GRIDH_SWING_STRENGTH','STAIV2_SIGNAL_MODE','STAIV2_STRUCTURE','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','STAIV2_DI_TF','STAIV2_DI_PERIOD','STAIV2_MAX_LEGS','STAIV2_FLAT_REVERSION','STAIV2_DI_CONVERGE_GAP','STAIV2_START_HOUR','STAIV2_FLAT_HOUR','BRKSCALP_TP','BRKSCALP_LOSS_MODE','BRKSCALP_STOP','BRKSCALP_DI_PERIOD','BRKSCALP_SLOPE_BARS','BRKSCALP_CONVERGE_GAP','BRKSCALP_PROB_MIN','BRKSCALP_PROB_PERC','BRKSCALP_BIDIR','FAST_LOOP_ENABLED','FAST_LOOP_SECONDS','DRY_RUN'];
+const CFG_BOOL=['DRY_RUN','BASKET_TRAIL_ENABLED','ADX_FILTER_ENABLED','STAI_FLIP_EXIT','EB_RESET_ON_LOSS','MA200R_DI_GAP','MG_DI_FILTER','DISCROSS_USE_ADX','DISCROSS_TURN_FLIP','DISCROSS_CONFIRM_CONVERGE','DISCROSS_CAUTION_TRIM','DISCROSS_FLAT_ON_TURN','DIFLAT_USE_ADX','GRIDH_SPAM','GRIDH_PER_LEG_TP','STAIV2_REQUIRE_STEP','STAIV2_DI_FILTER','BRKSCALP_BIDIR','FAST_LOOP_ENABLED'];
 let STRAT_FILTERS={};   // key -> ["ADX(14)≥30 on M5", ...]
 function toggleTrail(){
   const on=document.getElementById('cfg_BASKET_TRAIL_ENABLED').value==='true';
@@ -1110,6 +1142,39 @@ async function probeTrend(){
     const r = await (await fetch('/api/trend_probe')).json();
     lastProbe = (r && r.ok) ? r : null;   // ok:false (incl. running) -> clear
   } catch(e) { /* keep the previous value on a transient error */ }
+}
+async function probeBreakout(){
+  const meta=document.getElementById('brkmeta'), body=document.getElementById('brkbody');
+  if(!meta||!body) return;
+  let r; try{ r=await (await fetch('/api/breakout_prob')).json(); }catch(e){ return; }
+  if(!r||!r.ok){ meta.textContent=''; body.textContent = (r&&r.msg)?('— '+r.msg):'—'; return; }
+  const sideUp = r.side==='green';
+  const sideTxt = r.side==='green' ? "last candle GREEN" : (r.side==='red' ? "last candle RED" : "last candle DOJI");
+  const biasCol = r.bias==='BULLISH' ? 'var(--green)' : 'var(--red)';
+  meta.innerHTML = '· '+r.perc+'% step · '+esc(sideTxt)+' · bias '
+    + '<b style="color:'+biasCol+'">'+esc(r.bias)+'</b> · hit-rate '
+    + '<b>'+(r.profitability!=null?r.profitability:0)+'%</b> · '
+    + (r.samples||0)+' samples'+(r.running===false?' (stopped: live probe)':'');
+  // table: one row per level — UP% (green) and DOWN% (red), with the level price
+  let rows='';
+  const up=r.up||[], dn=r.dn||[], upl=r.up_levels||[], dnl=r.dn_levels||[];
+  for(let i=0;i<up.length;i++){
+    const upb=Math.max(0,Math.min(100,up[i])), dnb=Math.max(0,Math.min(100,dn[i]));
+    rows += '<tr>'
+      + '<td style="text-align:right;color:var(--muted);padding:2px 8px">L'+i+(i===0?' (touch)':'')+'</td>'
+      + '<td style="text-align:right;color:var(--green);padding:2px 6px;white-space:nowrap">'+up[i].toFixed(2)+'%</td>'
+      + '<td style="width:120px;padding:2px 4px"><div style="background:#21262d;border-radius:3px;height:8px"><div style="background:var(--green);height:8px;border-radius:3px;width:'+upb+'%"></div></div></td>'
+      + '<td style="text-align:right;color:var(--red);padding:2px 6px;white-space:nowrap">'+dn[i].toFixed(2)+'%</td>'
+      + '<td style="width:120px;padding:2px 4px"><div style="background:#21262d;border-radius:3px;height:8px"><div style="background:var(--red);height:8px;border-radius:3px;width:'+dnb+'%"></div></div></td>'
+      + '<td style="text-align:right;color:var(--muted);font-size:10.5px;padding:2px 8px;white-space:nowrap">▲'+(upl[i]!=null?upl[i]:'')+' / ▼'+(dnl[i]!=null?dnl[i]:'')+'</td>'
+      + '</tr>';
+  }
+  body.innerHTML = '<table style="border-collapse:collapse;width:100%">'
+    + '<tr style="color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em">'
+    + '<td></td><td style="text-align:right;padding:2px 6px">High ≥ +N%</td><td></td>'
+    + '<td style="text-align:right;padding:2px 6px">Low ≤ −N%</td><td></td>'
+    + '<td style="text-align:right;padding:2px 8px">level price</td></tr>'
+    + rows + '</table>';
 }
 async function refresh(){
   let s;
@@ -1389,6 +1454,7 @@ async function refreshTrades(){
 setInterval(refresh, 1000);
 setInterval(refreshTrades, 3000);
 setInterval(probeTrend, 5000);   // live trend while STOPPED (no-op when running)
+setInterval(probeBreakout, 5000); probeBreakout();   // Breakout Probability (running or stopped)
 probeTrend();
 refresh();
 refreshTrades();
@@ -1520,6 +1586,59 @@ def api_trend_probe():
     if not data:
         return jsonify({"ok": False, "msg": "trend unavailable"})
     return jsonify({"ok": True, **data})
+
+
+def _probe_breakout():
+    """Compute the Breakout Probability from live bars while the engine is STOPPED
+    (read-only connect/read/disconnect, like _probe_trend). Returns the dict or None."""
+    import mt5_client as mt5c
+    from strategies.base import Context
+    from strategies.breakout_prob import compute_breakout_prob
+    connected_here = False
+    try:
+        if not mt5c.is_connected():
+            try:
+                mt5c.connect()
+            except SystemExit:
+                return None
+            connected_here = True
+        symbol = mt5c.resolve_symbol()
+        tick = mt5c.get_tick(symbol)
+        if tick is None:
+            return None
+        ctx = Context(symbol, tick, [], 0.0, None, mt5c, config)
+        tf = getattr(config, "BRKPROB_TF", None) or config.TIMEFRAME
+        bars = ctx.bars_at(tf, int(getattr(config, "BRKPROB_LOOKBACK", 2000) or 2000))
+        if not bars or len(bars) < 3:
+            return None
+        return compute_breakout_prob(
+            bars,
+            perc=float(getattr(config, "BRKPROB_PERC", 1.0) or 1.0),
+            levels=int(getattr(config, "BRKPROB_LEVELS", 5) or 5))
+    except Exception:
+        return None
+    finally:
+        if connected_here and not _is_running():
+            try:
+                mt5c.shutdown()
+            except Exception:
+                pass
+
+
+@app.route("/api/breakout_prob")
+def api_breakout_prob():
+    """Breakout Probability (Zeiierman). While RUNNING, the engine stashes it in status;
+    while STOPPED, compute it on demand from live bars. tf/%/levels come from the config."""
+    with _lock:
+        if _is_running() and _engine is not None:
+            bp = dict(_engine.status).get("breakout_prob")
+            if bp:
+                return jsonify({"ok": True, "running": True, **bp})
+            return jsonify({"ok": False, "running": True, "msg": "warming up"})
+        data = _probe_breakout()
+    if not data:
+        return jsonify({"ok": False, "msg": "breakout prob unavailable"})
+    return jsonify({"ok": True, "running": False, **data})
 
 
 def _trade_day(t):
