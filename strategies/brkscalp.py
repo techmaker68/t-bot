@@ -45,6 +45,7 @@ class BrkScalp(GridBasketScalp):
     def __init__(self, config):
         super().__init__(config)
         self._wait_reason = None
+        self._be_peak = None          # peak combined P&L this basket (for the break-even exit)
 
     # ─── knobs ───
     def _tf(self):        return getattr(self.config, "TIMEFRAME", "M5")
@@ -57,6 +58,11 @@ class BrkScalp(GridBasketScalp):
     def _prob_min(self):  return float(getattr(self.config, "BRKSCALP_PROB_MIN", 60.0) or 60.0)
     def _prob_perc(self): return float(getattr(self.config, "BRKSCALP_PROB_PERC", 1.0) or 1.0)
     def _bidir(self):     return bool(getattr(self.config, "BRKSCALP_BIDIR", False))
+    def _add_gate(self):
+        g = float(getattr(self.config, "BRKSCALP_ADD_GATE", 0.10) or 0.0)
+        return None if g < 0 else g          # <0 = gate OFF (fill one-per-tick freely)
+    def _be_arm(self):    return float(getattr(self.config, "BRKSCALP_BE_ARM", 1.0) or 0.0)   # 0 = OFF
+    def _be_level(self):  return float(getattr(self.config, "BRKSCALP_BE_LEVEL", 0.0) or 0.0)
     def _lookback(self):  return int(getattr(self.config, "BRKPROB_LOOKBACK", 2000) or 2000)
     def _n(self):
         n = int(getattr(self.config, "BASKET_BURST", 0) or 0)
@@ -129,11 +135,30 @@ class BrkScalp(GridBasketScalp):
 
     def evaluate(self, ctx):
         positions = ctx.positions
+        if not positions:
+            self._be_peak = None          # reset the break-even tracker between baskets
         tp = self._tp(); mode = self._loss_mode(); bidir = self._bidir()
         side = None
         if positions:
             side = "BUY" if getattr(positions[0], "type", 0) == 0 else "SELL"
         want = self.signal(ctx)
+
+        # 0) BREAK-EVEN BASKET EXIT (trail the WHOLE basket to break-even). Combined P&L =
+        #    banked (realized) + floating (ctx.total). Once it has PEAKED at >= arm (proof it
+        #    banked a cushion), close EVERYTHING if it falls back to <= level. This escapes the
+        #    range/hedge trap at ~scratch instead of giving the banked cushion back. Takes
+        #    priority over per-leg TP. arm = 0 disables it. Resets when flat (cool-off is 0, so
+        #    a fresh basket opens next tick -> keeps scalping).
+        if positions:
+            be_arm = self._be_arm()
+            if be_arm > 0:
+                self._be_peak = ctx.total if self._be_peak is None else max(self._be_peak, ctx.total)
+                if self._be_peak >= be_arm and ctx.total <= self._be_level():
+                    peaked = self._be_peak
+                    self._be_peak = None
+                    return Decision.close_many(
+                        [p.ticket for p in positions],
+                        note=f"break-even exit (peaked +${peaked:.2f} -> ${ctx.total:+.2f})")
 
         # 1) Independent per-leg TAKE-PROFIT: bank every leg that reached +TP net (direction-agnostic).
         if positions:
@@ -159,7 +184,21 @@ class BrkScalp(GridBasketScalp):
                 return Decision.open(want)
             return Decision.hold(self._wait_reason or "waiting — no DI+prob setup")
         if want is not None and len(positions) < n and (bidir or want == side):
-            return Decision.add(want)                      # one leg, in the direction live right now
+            # PROFIT-GATED FILL: a new leg in direction `want` waits until the most recent
+            # leg ALREADY open in that same direction is in profit >= gate. So it opens one,
+            # waits for it to go green, then opens the next — it won't stack the whole basket
+            # into a stalling move. A FRESH direction (no legs that way yet — e.g. just after a
+            # bidir flip) opens immediately, so the bot keeps scalping the new side.
+            gate = self._add_gate()
+            same = [p for p in positions
+                    if ("BUY" if getattr(p, "type", 0) == 0 else "SELL") == want]
+            if gate is None or not same:
+                return Decision.add(want)                  # gate off, or first leg of this direction
+            newest = max(same, key=lambda p: getattr(p, "ticket", 0))
+            if newest.profit >= gate:
+                return Decision.add(want)                  # last same-dir leg is green -> add the next
+            return Decision.hold(f"add-gate: last {want} leg ${newest.profit:+.2f} "
+                                 f"< +${gate:.2f} — waiting for profit before next leg")
         if want is not None and want != side and not bidir:
             # single-direction mode, signal flipped: don't hedge — hold until the legs clear
             return Decision.hold("signal flipped — holding legs to TP/stop (not reversing)")

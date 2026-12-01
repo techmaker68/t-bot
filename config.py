@@ -299,6 +299,19 @@ BRKSCALP_SLOPE_BARS  = 2       # bars used to judge the top DI line "rising vs t
 BRKSCALP_CONVERGE_GAP= 8.0     # |DI+ - DI-| below which the lines count as "converging"
 BRKSCALP_PROB_MIN    = 60.0    # probability-meter gate: the matching side must be >= this % (else no trade)
 BRKSCALP_PROB_PERC   = 1.0     # % step for the probability meter on the strategy timeframe
+BRKSCALP_BE_ARM      = 1.0     # break-even basket exit: once combined P&L (banked + floating) has
+                               #   PEAKED at >= this ($), arm a trail-to-break-even on the WHOLE basket.
+                               #   Then if it falls back to <= BE_LEVEL, close ALL legs — escapes the
+                               #   range/hedge trap at ~scratch instead of giving the cushion back.
+                               #   0 = OFF (no break-even exit).
+BRKSCALP_BE_LEVEL    = 0.0     # once armed, close all legs when combined P&L <= this ($). 0 = exact
+                               #   break-even; +0.20 locks a touch; a small negative gives the swing room.
+BRKSCALP_ADD_GATE    = 0.10    # profit-gated fill ($): a NEW leg in a direction waits until the most
+                               #   recent leg already open IN THAT DIRECTION is in profit >= this. Opens
+                               #   one, waits for it to go green, then the next — so a stalling move does
+                               #   NOT stack the whole basket (fewer legs stuck on a reversal). A fresh
+                               #   direction (after a bidir flip) opens at once so it keeps scalping.
+                               #   0 = wait for breakeven+. NEGATIVE (e.g. -1) = OFF (fill one-per-tick).
 BRKSCALP_BIDIR       = False   # bidirectional fill: False = all legs share one direction (on a mid-fill
                                #   flip it stops adding); True = EACH leg opens in the live direction at
                                #   that tick, so the basket can hold BUY + SELL legs together (needs a
@@ -619,6 +632,9 @@ _EDITABLE = {
     "BRKSCALP_CONVERGE_GAP":  (float, lambda v: 0.1 <= v <= 100,          False),
     "BRKSCALP_PROB_MIN":      (float, lambda v: 0 <= v <= 100,            False),
     "BRKSCALP_PROB_PERC":     (float, lambda v: 0.01 <= v <= 10,          False),
+    "BRKSCALP_BE_ARM":        (float, lambda v: 0 <= v <= 1000,           False),
+    "BRKSCALP_BE_LEVEL":      (float, lambda v: -1000 <= v <= 1000,       False),
+    "BRKSCALP_ADD_GATE":      (float, lambda v: -100 <= v <= 50,          False),
     "BRKSCALP_BIDIR":         (bool,  lambda v: True,                     False),
     # Optional near-tick loop (global; OFF by default).
     "FAST_LOOP_ENABLED":      (bool,  lambda v: True,                     False),
