@@ -47,6 +47,7 @@ from .di_cross_recovery import DiCrossRecovery
 from .mamba_breakout import MambaBreakout
 from .grid_hunter import GridHunter
 from .brkscalp import BrkScalp
+from .trend_pullback import TrendPullback
 
 # All registered strategies, keyed by their `key`.
 _STRATEGY_CLASSES = {
@@ -85,6 +86,7 @@ _STRATEGY_CLASSES = {
     MambaBreakout.key: MambaBreakout,
     GridHunter.key: GridHunter,
     BrkScalp.key: BrkScalp,
+    TrendPullback.key: TrendPullback,
 }
 
 

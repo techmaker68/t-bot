@@ -14,6 +14,7 @@ import config
 # Map the friendly timeframe string in config.py to the MT5 constant.
 _TIMEFRAMES = {
     "M1": mt5.TIMEFRAME_M1,
+    "M3": mt5.TIMEFRAME_M3,
     "M5": mt5.TIMEFRAME_M5,
     "M15": mt5.TIMEFRAME_M15,
 }

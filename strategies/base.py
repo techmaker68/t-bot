@@ -225,7 +225,7 @@ class Strategy:
     macd_tf      = "M5"
 
     # Bar-timeframe -> seconds, for the entries-on-new-bar gate.
-    _TF_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600}
+    _TF_SECONDS = {"M1": 60, "M3": 180, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600}
 
     def __init__(self, config):
         self.config = config

@@ -299,6 +299,20 @@ BRKSCALP_SLOPE_BARS  = 2       # bars used to judge the top DI line "rising vs t
 BRKSCALP_CONVERGE_GAP= 8.0     # |DI+ - DI-| below which the lines count as "converging"
 BRKSCALP_PROB_MIN    = 60.0    # probability-meter gate: the matching side must be >= this % (else no trade)
 BRKSCALP_PROB_PERC   = 1.0     # % step for the probability meter on the strategy timeframe
+# ─── Trend Pullback (trend_pullback) — single-entry EMA-cross + pullback knobs ───
+# Validated EURUSD candidate: M3, ADX>=25, 15-pip stop, 1:2. Set SYMBOL=EURUSD + TPB_PIP=0.0001.
+TPB_TF        = "M3"     # timeframe for the EMA cross + pullback (M1/M3/M5/M15); M3 = the validated one
+TPB_EMA_FAST  = 20      # fast EMA (the pullback line price must touch)
+TPB_EMA_SLOW  = 50      # slow EMA (the cross vs the fast one arms the direction)
+TPB_WINDOW    = 30      # candles after a cross to wait for the pullback touch (then no trade this cross)
+TPB_STOP_PIPS = 15.0    # stop distance in PIPS (15 = validated on EURUSD)
+TPB_PIP       = 0.0001  # price per pip for the symbol: EURUSD 0.0001, gold 0.10 (so stop = PIPS*PIP)
+TPB_RR        = 2.0     # reward:risk — target = stop * RR (2.0 = 1:2, the validated ratio)
+TPB_USE_ADX   = True    # require ADX(14) >= TPB_ADX_MIN at entry (the trend-strength filter that passed WF)
+TPB_ADX_MIN   = 25.0    # ADX threshold when TPB_USE_ADX
+TPB_HOUR_LO   = 0       # session window START hour (UTC). 0/24 = all hours. 8am-2pm PKT = 3..9
+TPB_HOUR_HI   = 24      # session window END hour (UTC, exclusive)
+
 BRKSCALP_BE_ARM      = 1.0     # break-even basket exit: once combined P&L (banked + floating) has
                                #   PEAKED at >= this ($), arm a trail-to-break-even on the WHOLE basket.
                                #   Then if it falls back to <= BE_LEVEL, close ALL legs — escapes the
@@ -632,6 +646,17 @@ _EDITABLE = {
     "BRKSCALP_CONVERGE_GAP":  (float, lambda v: 0.1 <= v <= 100,          False),
     "BRKSCALP_PROB_MIN":      (float, lambda v: 0 <= v <= 100,            False),
     "BRKSCALP_PROB_PERC":     (float, lambda v: 0.01 <= v <= 10,          False),
+    "TPB_TF":                 (str,   lambda v: v in ("M1","M3","M5","M15"), True),
+    "TPB_EMA_FAST":           (int,   lambda v: 2 <= v <= 200,            False),
+    "TPB_EMA_SLOW":           (int,   lambda v: 3 <= v <= 400,            False),
+    "TPB_WINDOW":             (int,   lambda v: 1 <= v <= 300,            False),
+    "TPB_STOP_PIPS":          (float, lambda v: 0.1 <= v <= 100000,       False),
+    "TPB_PIP":                (float, lambda v: 0.00001 <= v <= 100,      False),
+    "TPB_RR":                 (float, lambda v: 0.2 <= v <= 20,           False),
+    "TPB_USE_ADX":            (bool,  lambda v: True,                     False),
+    "TPB_ADX_MIN":            (float, lambda v: 0 <= v <= 100,            False),
+    "TPB_HOUR_LO":            (int,   lambda v: 0 <= v <= 24,             False),
+    "TPB_HOUR_HI":            (int,   lambda v: 0 <= v <= 24,             False),
     "BRKSCALP_BE_ARM":        (float, lambda v: 0 <= v <= 1000,           False),
     "BRKSCALP_BE_LEVEL":      (float, lambda v: -1000 <= v <= 1000,       False),
     "BRKSCALP_ADD_GATE":      (float, lambda v: -100 <= v <= 50,          False),
