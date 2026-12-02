@@ -277,6 +277,20 @@ STAIV2_FLAT_HOUR    = 24       # PKT force-flat hour (1-24). 8 / 14 = the London
 # Exit = the STANDARD dashboard basket controls (Basket profit target / Basket stop / Trailing),
 # engine-managed like every other basket. No separate v2 TP/stop.
 
+# --- SuperTrend AI v3 (strength-ride + ratchet lock) -------------------------------
+# Single-position TREND RIDE on the ST-AI direction (one trade per flip-to-flip leg),
+# gated by signal STRENGTH, exited by a ratcheting milestone LOCK + hard stop. v3 uses
+# ONLY these knobs for its exit (NOT the Basket target / Basket stop / Trailing controls).
+# Validated config (gold 0.01 lot): str>=4, arm $4, give-back $4, hard-stop -$8 — first
+# gold config to pass walk-forward AND cold out-of-sample. DEMO / forward-test only.
+STAIV3_STR_MIN   = 4           # only OPEN when ST-AI signal strength (0–9) >= this. 0 = take every
+                               # flip. The key filter: strong signals only, skip the chop whipsaws.
+STAIV3_ARM       = 4.0         # ratchet LOCK arms once floating profit ($) peaks past this. 0 = off
+                               # (ride to the opposite flip with no profit lock).
+STAIV3_GIVEBACK  = 4.0         # once armed, close when profit gives back this many $ from the peak.
+                               # GIVEBACK = ARM reproduces the milestone ladder (lock BE, +arm, ...).
+STAIV3_HARD_STOP = -8.0        # catastrophe stop ($, negative). 0 = off. Mandatory on a ride.
+
 
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
@@ -631,6 +645,10 @@ _EDITABLE = {
     "STAIV2_DI_CONVERGE_GAP": (float, lambda v: 0.1 <= v <= 100,          False),
     "STAIV2_START_HOUR":      (int,   lambda v: 0 <= v <= 23,             False),
     "STAIV2_FLAT_HOUR":       (int,   lambda v: 1 <= v <= 24,             False),
+    "STAIV3_STR_MIN":         (int,   lambda v: 0 <= v <= 10,             False),
+    "STAIV3_ARM":             (float, lambda v: 0 <= v <= 1000,           False),
+    "STAIV3_GIVEBACK":        (float, lambda v: 0 <= v <= 1000,           False),
+    "STAIV3_HARD_STOP":       (float, lambda v: -1000 <= v <= 0,          False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
