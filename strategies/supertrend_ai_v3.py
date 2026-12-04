@@ -67,6 +67,7 @@ class SupertrendAIv3(SupertrendAI):
     def _strmin(self):   return int(getattr(self.config, "STAIV3_STR_MIN", 4) or 0)
     def _arm(self):      return float(getattr(self.config, "STAIV3_ARM", 4.0) or 0.0)
     def _giveback(self): return float(getattr(self.config, "STAIV3_GIVEBACK", 4.0) or 0.0)
+    def _from_entry(self): return bool(getattr(self.config, "STAIV3_LOCK_FROM_ENTRY", False))
 
     def _hardstop(self):
         """Catastrophe stop as a NEGATIVE $ level; 0 = off. Sign-tolerant (−8 or 8 both mean −8)."""
@@ -87,17 +88,30 @@ class SupertrendAIv3(SupertrendAI):
         if ctx.count:
             pos_dir = ctx.direction
             pnl = ctx.pnl
-            if self._peak is None or pnl > self._peak:
+            # peak = best floating $ since entry, floored at 0 (entry = break-even), so the
+            # CHANDELIER trail cuts a never-profitable loser at ~ -$GIVEBACK (matches backtest).
+            if self._peak is None:
+                self._peak = 0.0
+            if pnl > self._peak:
                 self._peak = pnl
             arm = self._arm(); gb = self._giveback(); hs = self._hardstop()
             # 1) opposite ST-AI flip -> exit and ride the NEW leg immediately
             if want in ("BUY", "SELL") and want != pos_dir:
                 self._leg_dir = pos_dir          # new dir != last leg -> re-enter next tick
                 return self._log(Decision.close("trend flip"))
-            # 2) ratchet / milestone lock -> bank the peak (one-per-leg: wait for next flip)
-            if arm > 0 and self._peak >= arm and pnl <= self._peak - gb:
-                self._leg_dir = pos_dir
-                return self._log(Decision.close("ratchet lock"))
+            # 2) profit LOCK — two modes, both close when profit gives back $GIVEBACK from its
+            #    peak (the peak only ratchets UP):
+            #      RATCHET (default)   — the trail only ARMS once profit peaks past $ARM. Below
+            #                            $ARM there is no trail (ride to stop/flip).
+            #      CHANDELIER (from_entry=ON) — the $GIVEBACK trail is LIVE FROM ENTRY (no arm
+            #                            gate), so it also cuts a loser at ~ -$GIVEBACK. Ignores ARM.
+            from_entry = self._from_entry()
+            lock_on = gb > 0 and (from_entry or arm > 0)
+            if lock_on:
+                threshold = 0.0 if from_entry else arm
+                if self._peak >= threshold and pnl <= self._peak - gb:
+                    self._leg_dir = pos_dir
+                    return self._log(Decision.close("chandelier" if from_entry else "ratchet lock"))
             # 3) catastrophe stop
             if hs < 0 and pnl <= hs:
                 self._leg_dir = pos_dir
@@ -143,8 +157,9 @@ class SupertrendAIv3(SupertrendAI):
         return {
             "DIRECTION": "SuperTrend AI (adaptive clustering), one trade per leg",
             "STRENGTH_FILTER": f"strength >= {self._strmin()}" if self._strmin() > 0 else "off (take every flip)",
-            "LOCK": f"ratchet: arm ${self._arm():.2f}, give-back ${self._giveback():.2f}"
-                    if self._arm() > 0 else "off (ride to flip only)",
+            "LOCK": (f"CHANDELIER: trail ${self._giveback():.2f} from entry" if self._from_entry()
+                     else (f"ratchet: arm ${self._arm():.2f}, give-back ${self._giveback():.2f}"
+                           if self._arm() > 0 and self._giveback() > 0 else "off (ride to flip only)")),
             "HARD_STOP": f"${self._hardstop():.2f}" if self._hardstop() < 0 else "off",
             "EXIT": "first of {opposite flip, ratchet lock, hard stop} — NOT the dashboard basket controls",
             "LOT": getattr(self.config, "LOT", 0.01),
