@@ -297,6 +297,16 @@ STAIV3_LOCK_FROM_ENTRY = False # CHANDELIER mode. False = ratchet (trail arms on
                                # forward-test vs the default before trusting. Validated trail: $4.
 STAIV3_HARD_STOP = -8.0        # catastrophe stop ($, negative). 0 = off. Mandatory on a ride.
 
+# ─── v3 STRENGTH-3 TIER (optional, OFF by default) ───
+# Also take the weaker strength-3 flips, but hand them a TIGHTER "grab-and-run" lock (default
+# $2 arm / $2 give-back) because they are lower-confidence; strength>=STAIV3_STR_MIN keeps the
+# normal arm/give-back above. Backtest verdict: helps a little on the practice (Dukascopy) data
+# but is a slight DRAG on the real Exness feed — NOT a proven edge. Left OFF; forward-test on demo.
+STAIV3_TIER3_ENABLED  = False   # master toggle. False = v3 unchanged (strength>=STAIV3_STR_MIN only).
+STAIV3_TIER3_STR_MIN  = 3       # when ON, ALSO open on flips with strength >= this (and < STAIV3_STR_MIN).
+STAIV3_TIER3_ARM      = 2.0     # ratchet ARM ($) for these weak-tier trades (tighter than the strong arm).
+STAIV3_TIER3_GIVEBACK = 2.0     # ratchet GIVE-BACK ($) for weak-tier trades. The hard stop is shared.
+
 
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
@@ -656,6 +666,10 @@ _EDITABLE = {
     "STAIV3_GIVEBACK":        (float, lambda v: 0 <= v <= 1000,           False),
     "STAIV3_LOCK_FROM_ENTRY": (bool,  lambda v: True,                     False),
     "STAIV3_HARD_STOP":       (float, lambda v: -1000 <= v <= 0,          False),
+    "STAIV3_TIER3_ENABLED":   (bool,  lambda v: True,                     False),
+    "STAIV3_TIER3_STR_MIN":   (int,   lambda v: 0 <= v <= 10,             False),
+    "STAIV3_TIER3_ARM":       (float, lambda v: 0 <= v <= 1000,           False),
+    "STAIV3_TIER3_GIVEBACK":  (float, lambda v: 0 <= v <= 1000,           False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),

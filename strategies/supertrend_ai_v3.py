@@ -62,6 +62,7 @@ class SupertrendAIv3(SupertrendAI):
         self._leg_dir     = None     # direction of the last leg TAKEN (one-trade-per-leg guard)
         self._wait_reason = None     # specific hold reason for the dashboard
         self._last_log    = None     # de-dupe the terminal log line
+        self._entry_weak  = False    # True if the OPEN leg entered on the strength-3 tier (tight lock)
 
     # ─── knobs (all live-editable via config / dashboard) ───
     def _strmin(self):   return int(getattr(self.config, "STAIV3_STR_MIN", 4) or 0)
@@ -73,6 +74,19 @@ class SupertrendAIv3(SupertrendAI):
         """Catastrophe stop as a NEGATIVE $ level; 0 = off. Sign-tolerant (−8 or 8 both mean −8)."""
         v = float(getattr(self.config, "STAIV3_HARD_STOP", -8.0) or 0.0)
         return -abs(v) if v != 0 else 0.0
+
+    # ─── strength-3 tier (optional, OFF by default) ───
+    def _tier3_on(self):       return bool(getattr(self.config, "STAIV3_TIER3_ENABLED", False))
+    def _tier3_min(self):      return int(getattr(self.config, "STAIV3_TIER3_STR_MIN", 3) or 0)
+    def _tier3_arm(self):      return float(getattr(self.config, "STAIV3_TIER3_ARM", 2.0) or 0.0)
+    def _tier3_giveback(self): return float(getattr(self.config, "STAIV3_TIER3_GIVEBACK", 2.0) or 0.0)
+
+    def _entry_floor(self):
+        """Lowest strength that may OPEN a leg: STAIV3_STR_MIN normally, or the tier-3 floor when ON."""
+        smin = self._strmin()
+        if self._tier3_on():
+            return min(smin, self._tier3_min()) if smin > 0 else self._tier3_min()
+        return smin
 
     # Reuse SupertrendAI.signal() for the ST-AI direction + strength (it advances the _STAI
     # model on each new bar and sets self._stai_strength). Bypass SupertrendAI.decide()'s basket
@@ -94,7 +108,12 @@ class SupertrendAIv3(SupertrendAI):
                 self._peak = 0.0
             if pnl > self._peak:
                 self._peak = pnl
-            arm = self._arm(); gb = self._giveback(); hs = self._hardstop()
+            # weak-tier (strength-3) rides use the tighter grab-and-run lock; strong rides the normal one
+            if self._entry_weak and self._tier3_on():
+                arm = self._tier3_arm(); gb = self._tier3_giveback()
+            else:
+                arm = self._arm(); gb = self._giveback()
+            hs = self._hardstop()
             # 1) opposite ST-AI flip -> exit and ride the NEW leg immediately
             if want in ("BUY", "SELL") and want != pos_dir:
                 self._leg_dir = pos_dir          # new dir != last leg -> re-enter next tick
@@ -125,12 +144,16 @@ class SupertrendAIv3(SupertrendAI):
         # one-trade-per-leg: only a FRESH flip (direction changed vs the last leg) opens
         if want == self._leg_dir:
             return Decision.hold(f"waiting next flip (rode {self._leg_dir} already)")
-        # STRENGTH gate — the key filter. A weak flip is consumed (we won't retry this leg).
-        smin = self._strmin()
-        if smin > 0 and (strength is None or strength < smin):
+        # STRENGTH gate — the key filter. A too-weak flip is consumed (we won't retry this leg).
+        smin  = self._strmin()
+        floor = self._entry_floor()        # = smin, or the lower tier-3 floor when the tier is ON
+        if floor > 0 and (strength is None or strength < floor):
             self._leg_dir = want
             shown = "n/a" if strength is None else str(strength)
-            return Decision.hold(f"weak signal {shown}<{smin} — skip this leg")
+            return Decision.hold(f"weak signal {shown}<{floor} — skip this leg")
+        # classify the tier: a flip that clears the floor but is below the normal STR_MIN is a
+        # strength-3 (weak) tier entry -> it will ride on the tighter tier-3 lock.
+        self._entry_weak = self._tier3_on() and (strength is not None) and smin > 0 and strength < smin
         # OPEN the ride
         self._leg_dir = want
         return self._log(Decision.open(want))
@@ -139,8 +162,9 @@ class SupertrendAIv3(SupertrendAI):
         """One short terminal line on an OPEN/CLOSE (de-duped), so the ride is watchable."""
         try:
             if d.kind == Decision.OPEN:
+                tier = " TIER-3 (tight lock)" if (self._entry_weak and self._tier3_on()) else ""
                 line = (f"OPEN {d.direction}  (ST-AI {d.direction}, strength {self._stai_strength}, "
-                        f"str>={self._strmin()})")
+                        f"str>={self._entry_floor()}){tier}")
             elif d.kind == Decision.CLOSE:
                 line = f"CLOSE {d.reason}"
             else:
@@ -157,6 +181,9 @@ class SupertrendAIv3(SupertrendAI):
         return {
             "DIRECTION": "SuperTrend AI (adaptive clustering), one trade per leg",
             "STRENGTH_FILTER": f"strength >= {self._strmin()}" if self._strmin() > 0 else "off (take every flip)",
+            "TIER3": (f"ON — also take strength {self._tier3_min()}..{self._strmin()-1} on a tight "
+                      f"${self._tier3_arm():.2f}/{self._tier3_giveback():.2f} lock" if self._tier3_on()
+                      else "off (strength >= STR_MIN only)"),
             "LOCK": (f"CHANDELIER: trail ${self._giveback():.2f} from entry" if self._from_entry()
                      else (f"ratchet: arm ${self._arm():.2f}, give-back ${self._giveback():.2f}"
                            if self._arm() > 0 and self._giveback() > 0 else "off (ride to flip only)")),
