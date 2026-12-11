@@ -692,8 +692,18 @@ async function dPoll(){ const v=+document.getElementById('dp_ps').value||60;
 async function dGo(){ if(confirm('Pull latest and restart the fleet now?')){
   await fetch('/api/deploy/now',{method:'POST'});
   alert('Triggered — the supervisor will deploy on its next tick.'); } }
-loadStrats(); refresh(); setInterval(refresh, 2000);
-dLoad(); setInterval(dLoad, 4000);
+loadStrats();
+// Self-scheduling pollers: fire again only AFTER the previous call finishes, so a
+// slow /api/fleet/status (it fans out to every instance) can never pile up
+// overlapping requests and swamp the browser's ~6-connection-per-host limit.
+function poll(fn, gap){
+  (async function loop(){
+    try { await fn(); } catch(e){ /* ignore and keep looping */ }
+    setTimeout(loop, gap);
+  })();
+}
+poll(refresh, 2000);   // fleet status (fans out to all instances)
+poll(dLoad, 4000);     // auto-deploy card
 </script></body></html>"""
 
 
