@@ -227,6 +227,95 @@ def fleet_action(action):
     return jsonify({"ok": True, "action": action, "results": results})
 
 
+# ── auto-deploy control (served HERE so the supervisor needs no extra port) ──
+_DATA_DIR     = os.path.join(HERE, "data")
+_DEPLOY_CFG   = os.path.join(_DATA_DIR, "deploy_config.json")
+_DEPLOY_STATE = os.path.join(_DATA_DIR, "deploy_state.json")
+_DEPLOY_FAIL  = os.path.join(_DATA_DIR, "deploy_failed.json")
+_DEPLOY_LOG   = os.path.join(HERE, "deploy", "deploy.log")
+_DEPLOY_TRIG  = os.path.join(_DATA_DIR, "deploy_trigger")
+_DEPLOY_DEFAULTS = {"auto_deploy_enabled": True, "auto_resume": True,
+                    "poll_seconds": 60, "branch": "main"}
+
+
+def _deploy_cfg():
+    cfg = dict(_DEPLOY_DEFAULTS)
+    try:
+        if os.path.exists(_DEPLOY_CFG):
+            with open(_DEPLOY_CFG, encoding="utf-8") as f:
+                cfg.update(json.load(f))
+    except Exception:
+        pass
+    return cfg
+
+
+def _readjson(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _deploy_tail(n=50):
+    # read only the last chunk of the (possibly large) log, not the whole file
+    try:
+        with open(_DEPLOY_LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            data = f.read().decode("utf-8", "replace")
+        return "\n".join(data.splitlines()[-n:])
+    except Exception:
+        return "(no deploy log yet — is the supervisor running?)"
+
+
+@app.route("/api/deploy/state")
+def deploy_state():
+    snap = _readjson(_DEPLOY_STATE)
+    fail = _readjson(_DEPLOY_FAIL)
+    return jsonify({"cfg": _deploy_cfg(),
+                    "instances": snap.get("instances", {}),
+                    "captured": snap.get("captured", ""),
+                    "failed": fail or None,
+                    "log": _deploy_tail(50)})
+
+
+@app.route("/api/deploy/toggle", methods=["POST"])
+def deploy_toggle():
+    body = request.get_json(force=True, silent=True) or {}
+    key, val = body.get("key"), body.get("value")
+    if key not in ("auto_deploy_enabled", "auto_resume", "poll_seconds"):
+        return jsonify({"ok": False, "msg": "unknown key"}), 400
+    if key == "poll_seconds":
+        try:
+            val = max(15, int(val))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "msg": "poll_seconds must be a number"}), 400
+    else:                                       # auto_deploy_enabled / auto_resume
+        val = bool(val)
+    cfg = _deploy_cfg()
+    cfg[key] = val
+    try:
+        os.makedirs(_DATA_DIR, exist_ok=True)
+        with open(_DEPLOY_CFG, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except Exception as e:
+        return jsonify({"ok": False, "msg": str(e)}), 500
+    return jsonify({"ok": True, "cfg": cfg})
+
+
+@app.route("/api/deploy/now", methods=["POST"])
+def deploy_now():
+    try:
+        os.makedirs(_DATA_DIR, exist_ok=True)
+        with open(_DEPLOY_TRIG, "w", encoding="utf-8") as f:
+            f.write("now")
+    except Exception as e:
+        return jsonify({"ok": False, "msg": str(e)}), 500
+    return jsonify({"ok": True})
+
+
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>Fleet Overview</title>
@@ -353,6 +442,20 @@ PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
       </tr></thead>
       <tbody id="rows"><tr><td colspan=13 class=m>loading…</td></tr></tbody>
     </table>
+  </div>
+  <div id="deploy" style="margin-top:18px;border:1px solid #262c36;border-radius:10px;padding:14px 16px;background:#141922">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+      <b>⟳ Auto-Deploy</b><span id="dpstatus" style="font-size:12px;color:#8b93a1"></span>
+      <span style="flex:1"></span>
+      <span id="dpfail" style="color:#f85149;font-size:12px"></span>
+      <button onclick="dGo()" style="background:#1f6feb;border:1px solid #1f6feb;color:#fff;border-radius:7px;padding:6px 12px;cursor:pointer;font:inherit">Deploy now</button>
+    </div>
+    <div style="display:flex;gap:22px;flex-wrap:wrap;align-items:center;font-size:13px;color:#8b93a1">
+      <label>auto-deploy <button id="dp_ad" onclick="dTg('auto_deploy_enabled')">…</button></label>
+      <label>auto-resume <button id="dp_ar" onclick="dTg('auto_resume')">…</button></label>
+      <label>poll <input id="dp_ps" type="number" min="15" step="5" style="width:68px;background:#0b0e13;color:#e6e9ef;border:1px solid #30363d;border-radius:6px;padding:4px" onchange="dPoll()"> s</label>
+    </div>
+    <pre id="dplog" style="margin-top:10px;background:#0b0e13;border:1px solid #262c36;border-radius:8px;padding:10px;max-height:200px;overflow:auto;white-space:pre-wrap;font-size:12px">…</pre>
   </div>
 </div>
 <script>
@@ -564,7 +667,33 @@ function note(action, results){
   const parts = Object.entries(results||{}).map(([k,v])=>k+': '+v);
   document.getElementById('actnote').textContent = action+' → '+(parts.join('   ')||'no instances');
 }
+function dBtn(id,on){var x=document.getElementById(id);if(!x)return;x.textContent=on?'ON':'OFF';
+  x.style.cssText='border:1px solid '+(on?'#2ea043':'#30363d')+';background:'+(on?'#17351f':'#21262d')+
+  ';color:'+(on?'#3fb950':'#e6e9ef')+';border-radius:7px;padding:4px 12px;cursor:pointer;font:inherit';}
+async function dLoad(){
+  let d; try{ d=await (await fetch('/api/deploy/state')).json(); }catch(e){ return; }
+  const c=d.cfg||{};
+  dBtn('dp_ad',c.auto_deploy_enabled); dBtn('dp_ar',c.auto_resume);
+  const ps=document.getElementById('dp_ps'); if(ps && document.activeElement!==ps) ps.value=c.poll_seconds;
+  const insts=d.instances||{}; const n=Object.keys(insts).length;
+  const run=Object.values(insts).filter(v=>v.running===true).length;
+  document.getElementById('dpstatus').textContent=
+    (c.branch||'main')+' · '+run+'/'+n+' running'+(d.captured?' · snapshot '+d.captured.replace('T',' '):'');
+  document.getElementById('dpfail').textContent=
+    d.failed?('⚠ deploy of '+String(d.failed.bad||'').slice(0,7)+' failed & rolled back — push a fix'):'';
+  document.getElementById('dplog').textContent=d.log||'';
+}
+async function dTg(k){ let d; try{ d=await (await fetch('/api/deploy/state')).json(); }catch(e){ return; }
+  await fetch('/api/deploy/toggle',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:k,value:!d.cfg[k]})}); dLoad(); }
+async function dPoll(){ const v=+document.getElementById('dp_ps').value||60;
+  await fetch('/api/deploy/toggle',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:'poll_seconds',value:Math.max(15,v)})}); }
+async function dGo(){ if(confirm('Pull latest and restart the fleet now?')){
+  await fetch('/api/deploy/now',{method:'POST'});
+  alert('Triggered — the supervisor will deploy on its next tick.'); } }
 loadStrats(); refresh(); setInterval(refresh, 2000);
+dLoad(); setInterval(dLoad, 4000);
 </script></body></html>"""
 
 

@@ -24,3 +24,10 @@ venv/
 
 # Kill-switch marker file
 STOP
+
+# Auto-deploy supervisor (per-server runtime state, never synced)
+data/deploy_config.json
+data/deploy_state.json
+data/deploy_trigger
+deploy/deploy.log
+data/deploy_failed.json

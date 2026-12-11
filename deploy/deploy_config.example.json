@@ -1,0 +1,7 @@
+{
+  "_comment": "Template for data/deploy_config.json (per-server, gitignored). The supervisor seeds it on first run; edit it live from the Fleet Overview -> Auto-Deploy section. Delete data/deploy_config.json to reset to these defaults.",
+  "auto_deploy_enabled": true,
+  "auto_resume": true,
+  "poll_seconds": 60,
+  "branch": "main"
+}
