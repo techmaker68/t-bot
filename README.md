@@ -63,3 +63,6 @@ bot runs (the Python package talks to that running terminal).
 Only after thorough demo testing. Set `ALLOW_LIVE_ACCOUNT = True` and log the
 terminal into your real account. Start with the smallest lot and a tight
 `BASKET_STOP`.
+
+
+<!-- asd -->
