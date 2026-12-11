@@ -1497,11 +1497,21 @@ async function refreshTrades(){
   }
   drawChart(trades);
 }
-setInterval(refresh, 1000);
-setInterval(refreshTrades, 3000);
-setInterval(probeTrend, 5000);   // live trend while STOPPED (no-op when running)
-setInterval(probeBreakout, 5000); probeBreakout();   // Breakout Probability (running or stopped)
-probeTrend();
+// Self-scheduling pollers: each fires again only AFTER its previous call
+// finishes (success or error), so a slow server can never pile up overlapping
+// requests and swamp the browser's ~6-connection-per-host limit (which is what
+// made the dashboard feel laggy under load). The number is the GAP between a
+// response and the next request, not a fixed cadence.
+function poll(fn, gap){
+  (async function loop(){
+    try { await fn(); } catch(e){ /* ignore and keep looping */ }
+    setTimeout(loop, gap);
+  })();
+}
+poll(refresh, 1000);         // live status
+poll(refreshTrades, 4000);   // closed-trades table
+poll(probeTrend, 5000);      // live trend while STOPPED (no-op when running)
+poll(probeBreakout, 8000);   // Breakout Probability (running or stopped)
 refresh();
 refreshTrades();
 </script>
