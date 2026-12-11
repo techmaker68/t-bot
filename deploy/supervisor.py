@@ -210,18 +210,23 @@ def tree_kill(pid):
 
 
 def kill_stale_fleet():
-    """Tree-kill any fleet processes (run_instances/dashboard/overview) launched with
-    THIS repo's python that we don't currently own. A supervisor restart (crash +
-    Task-Scheduler relaunch, with no reboot) leaves the previous supervisor's fleet
-    running as orphans — without this, we'd start a SECOND fleet and two engines would
-    fight over the same ports / MT5 account. Scoped to our interpreter path + the fleet
-    script names so it never touches unrelated python. Windows-only (PowerShell/CIM)."""
-    pat = r"run_instances\.py|dashboard\.py|overview\.py"
+    """Tree-kill stray bot processes launched with THIS repo's python that we don't
+    currently own: fleet children (run_instances/dashboard/overview) AND any OTHER
+    supervisor (every supervisor.py except our own PID). A supervisor restart (crash +
+    Task-Scheduler relaunch, with no reboot) leaves the previous supervisor running as
+    an orphan; because that orphan keeps resurrecting its own fleet, sweeping only the
+    children isn't enough — we must also kill the orphan supervisor, or two supervisors
+    fight over the same ports / MT5 accounts (16 processes instead of 8). We exclude our
+    own PID so we never kill ourselves. Scoped to our interpreter path + the bot script
+    names so it never touches unrelated python. Windows-only (PowerShell/CIM)."""
+    pat = r"run_instances\.py|dashboard\.py|overview\.py|supervisor\.py"
     pyq = PY.replace("'", "''")                 # literal, for -Contains (handles backslashes)
+    mypid = os.getpid()                         # never sweep ourselves
     ps = (
         "$ids = Get-CimInstance Win32_Process | Where-Object { "
         f"$_.CommandLine -and ($_.CommandLine -match '{pat}') "
-        f"-and $_.CommandLine.Contains('{pyq}') }} "
+        f"-and $_.CommandLine.Contains('{pyq}') "
+        f"-and $_.ProcessId -ne {mypid} }} "
         "| Select-Object -ExpandProperty ProcessId; "
         "foreach ($id in $ids) { taskkill /PID $id /T /F | Out-Null }; "
         "if ($ids) { 'killed ' + ($ids -join ',') }"
