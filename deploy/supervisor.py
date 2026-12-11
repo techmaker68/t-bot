@@ -147,7 +147,11 @@ def capture_state(reason=""):
         port, name = it.get("port"), it.get("name")
         key = str(port)
         try:
-            st = api(port, "/api/status")
+            resp = api(port, "/api/status")
+            # /api/status returns {"status": {...}, "logs": [...]} — the running/paused
+            # flags live UNDER "status" (same as overview.py reads them). Reading the
+            # outer dict made every instance look stopped.
+            st = resp.get("status", {}) if isinstance(resp, dict) else {}
             state[key] = {"name": name,
                           "running": bool(st.get("running")),
                           "paused": bool(st.get("paused", False))}
