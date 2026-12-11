@@ -49,3 +49,6 @@ Auto-Deploy section and in `deploy/deploy.log`.
 - `data/settings.json` (your live per-strategy knobs) and `instances.json` are gitignored, so a pull never touches them.
 - A deploy hard-restarts the processes: during the ~10–30s restart any open positions sit **unmanaged** in MT5. Deploy when flat, or flip Auto-deploy OFF during a risky window. Demo only.
 - Remove it all with: `Unregister-ScheduledTask -TaskName 'XAUBotSupervisor' -Confirm:$false`.
+
+<!-- deploy-test 2026-12-11: first end-to-end auto-deploy + state-preserving resume verification (acc5 paused) -->
+
