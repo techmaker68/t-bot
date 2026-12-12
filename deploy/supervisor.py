@@ -30,6 +30,7 @@ import time
 import base64
 import hashlib
 import datetime
+import socket
 import subprocess
 import urllib.request
 
@@ -50,6 +51,15 @@ PY            = sys.executable                # the venv python running this sup
 
 DEFAULT_CFG = {"auto_deploy_enabled": True, "auto_resume": True,
                "poll_seconds": 60, "branch": "main"}
+
+# Single-instance lock: the supervisor binds this loopback port on startup. A second
+# supervisor (orphan, double logon, restart-on-failure race, manual start — any cause)
+# fails to bind and exits immediately, BEFORE launching a fleet. This makes a second
+# fleet impossible by construction, without one supervisor ever killing another.
+# Port is deliberately BELOW Windows' ephemeral range (49152+) so a transient localhost
+# connection can never be squatting on it at startup; nothing else binds/listens here.
+SINGLE_INSTANCE_PORT = 48567
+_lock_sock = None
 
 _children = {}   # role -> subprocess.Popen  (role: "fleet")
 _MAX_LOG = 2_000_000   # bytes; trim the deploy log to the last ~1000 lines past this
@@ -415,8 +425,24 @@ def deploy(cfg, old, new):
         f"holding until a newer commit is pushed ====")
 
 
+def acquire_single_instance_lock():
+    """Bind a loopback port so only ONE supervisor can run. If another already holds it,
+    log and exit(0) cleanly — before launching anything — so we never get two fleets."""
+    global _lock_sock
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
+        s.listen(1)
+    except OSError:
+        log(f"another supervisor already holds the single-instance lock "
+            f"(127.0.0.1:{SINGLE_INSTANCE_PORT}); exiting so we never run two.")
+        sys.exit(0)
+    _lock_sock = s                            # keep a ref for process lifetime (don't GC/close)
+
+
 def main():
     log("supervisor starting")
+    acquire_single_instance_lock()            # refuse to be the second supervisor
     kill_stale_fleet()                        # clear any fleet left by a previous supervisor
     cfg = load_cfg()
     if ensure_fleet():                        # first launch on boot
