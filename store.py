@@ -31,21 +31,43 @@ BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 # used to crash the engine when a read landed mid-replace.
 _lock = threading.RLock()
 
+# In-memory cache of the parsed trades, keyed by the file's (mtime_ns, size).
+# load_trades() runs on every dashboard poll AND every engine stats update; without
+# this it re-reads + re-parses the whole JSON each time, which is the main cause of
+# slow trade-data loading as the history grows. Invalidated automatically whenever
+# the file changes (append/clear bump mtime), so readers always see fresh data.
+_cache = {"key": None, "data": None}
+
 
 def _ensure_dir():
     os.makedirs(DATA_DIR, exist_ok=True)
 
 
 def load_trades():
-    """Return the list of stored trade rounds (oldest first). [] if none."""
+    """Return the list of stored trade rounds (oldest first). [] if none.
+
+    Cached by the file's (mtime_ns, size): repeated reads between basket closes
+    return the in-memory list without touching disk or re-parsing JSON. Callers must
+    treat the result as READ-ONLY (append_trade copies before mutating).
+    """
     with _lock:
-        if not os.path.exists(TRADES_FILE):
+        try:
+            stt = os.stat(TRADES_FILE)
+            key = (stt.st_mtime_ns, stt.st_size)
+        except OSError:                       # file missing
+            _cache["key"] = None
+            _cache["data"] = None
             return []
+        if _cache["data"] is not None and _cache["key"] == key:
+            return _cache["data"]
         try:
             with open(TRADES_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
         except (json.JSONDecodeError, OSError):
-            return []
+            return _cache["data"] if _cache["data"] is not None else []
+        _cache["key"] = key
+        _cache["data"] = data
+        return data
 
 
 def append_trade(record):
@@ -57,7 +79,7 @@ def append_trade(record):
     to crash the trading loop.
     """
     with _lock:
-        trades = load_trades()
+        trades = list(load_trades())          # copy: never mutate the cached list
         record["id"] = (max((t.get("id", 0) for t in trades), default=0) + 1)
         trades.append(record)
         _ensure_dir()

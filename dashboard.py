@@ -697,8 +697,8 @@ PAGE = """
         <select id="symPick" onchange="pickSym(this.value)" title="Filter by symbol"></select>
         <select id="stratPick" onchange="pickStrat(this.value)" title="Filter by strategy"></select>
         <span style="width:1px;height:20px;background:var(--line)"></span>
-        <button class="fbtn active" data-range="all" onclick="setRange('all',this)">All</button>
-        <button class="fbtn" data-range="today" onclick="setRange('today',this)">Today</button>
+        <button class="fbtn" data-range="all" onclick="setRange('all',this)">All</button>
+        <button class="fbtn active" data-range="today" onclick="setRange('today',this)">Today</button>
         <button class="fbtn" data-range="yesterday" onclick="setRange('yesterday',this)">Yesterday</button>
         <select id="dayPick" onchange="pickDay(this.value)">
           <option value="">Pick a day…</option>
@@ -761,8 +761,8 @@ async function clearData(){
   if(!confirm('Clear ALL stored trade data and P&L for this instance? The trade history is deleted and the daily P&L resets so you can monitor fresh. A backup is saved first, and any OPEN trade is left untouched.')) return;
   let j={}; try{ j=await (await fetch('/api/clear_data',{method:'POST'})).json(); }catch(e){}
   if(j && j.ok===false){ alert('Not cleared: '+(j.msg||'error')); return; }
-  curRange='all';
-  document.querySelectorAll('.filters [data-range]').forEach(b=>b.classList.toggle('active', b.dataset.range==='all'));
+  curRange='today';
+  document.querySelectorAll('.filters [data-range]').forEach(b=>b.classList.toggle('active', b.dataset.range==='today'));
   refresh(); refreshTrades();
 }
 async function post(path){
@@ -1226,6 +1226,13 @@ async function refresh(){
   let s;
   try { s = await (await fetch('/api/status')).json(); } catch(e){ return; }
   const st = s.status;
+  // Event-driven trades refresh: only refetch the (filtered) history table when a
+  // basket actually closes — i.e. the closed-basket count changes — instead of
+  // polling it every few seconds. This is the big cut in trade-data loading.
+  if (st.stats && st.stats.count !== lastClosedCount) {
+    if (lastClosedCount !== null) refreshTrades();
+    lastClosedCount = st.stats.count;
+  }
   document.getElementById('run').textContent = st.running ? 'running' : 'stopped';
   document.getElementById('run').className = 'pill ' + (st.running?'on':'off');
   document.getElementById('start').disabled = st.running;
@@ -1393,7 +1400,8 @@ function drawChart(trades){ // trades come newest-first; chart wants oldest-firs
     '<line x1="0" y1="'+zero.toFixed(1)+'" x2="600" y2="'+zero.toFixed(1)+'" stroke="#30363d" stroke-dasharray="4 4"/>'+
     '<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="2"/>';
 }
-let curRange='all';
+let curRange='today';     // default: today only, so the dashboard opens light (not full history)
+let lastClosedCount=null; // last seen closed-basket count; a change => a basket closed => refetch trades
 let curStrat='';        // '' until set from the active strategy on first load
 let curSym='';          // '' until set from the active symbol on first load
 let filtInit=false;
@@ -1508,8 +1516,8 @@ function poll(fn, gap){
     setTimeout(loop, gap);
   })();
 }
-poll(refresh, 1000);         // live status
-poll(refreshTrades, 4000);   // closed-trades table
+poll(refresh, 1000);         // live status (also triggers a trades refresh when a basket closes)
+poll(refreshTrades, 60000);  // safety-net only (day rollover / missed events); live refresh is event-driven in refresh()
 poll(probeTrend, 5000);      // live trend while STOPPED (no-op when running)
 poll(probeBreakout, 8000);   // Breakout Probability (running or stopped)
 refresh();
