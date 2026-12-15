@@ -317,6 +317,19 @@ STAIV3_TIER3_GIVEBACK = 2.0     # ratchet GIVE-BACK ($) for weak-tier trades. Th
 SIGNAL_FORGE_THU_FRI_ONLY = True
 
 
+# --- Elder Ratchet Ride (flip + lock) ----------------------------------------------
+# Strategy 'elder_ratchet' only. Always-in Elder SafeZone AUTO flip (M5) + a ratchet-lock
+# exit. ELDER_K = flip sensitivity (× avg adverse penetration; 3.0 = the validated value;
+# lower flips more / whipsaws, higher flips less). ELDER_LEN = penetration lookback (bars).
+# ELDER_ARM = ride untrailed until this × ATR14 in profit, then ELDER_GIVE = lock this ×
+# ATR14 behind the peak (arm 3.0 / give 1.5 = validated). Promising but UNPROVEN
+# (recency-leaning); DEMO / forward-test only, do NOT scale lots.
+ELDER_K    = 3.0
+ELDER_LEN  = 20
+ELDER_ARM  = 3.0
+ELDER_GIVE = 1.5
+
+
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
 # reaches prev_high + i·PERC% and its LOW reaches prev_low - i·PERC%, for levels i=0..LEVELS-1.
@@ -681,6 +694,11 @@ _EDITABLE = {
     "STAIV3_TIER3_GIVEBACK":  (float, lambda v: 0 <= v <= 1000,           False),
     # Signal Forge: day-of-week entry filter (True = Thu/Fri only; signal_forge only).
     "SIGNAL_FORGE_THU_FRI_ONLY": (bool, lambda v: True,                   False),
+    # Elder Ratchet Ride: flip sensitivity (k) / penetration lookback / ratchet arm+give (elder_ratchet only).
+    "ELDER_K":                (float, lambda v: 0.1 <= v <= 10,           False),
+    "ELDER_LEN":              (int,   lambda v: 2 <= v <= 250,            False),
+    "ELDER_ARM":              (float, lambda v: 0.1 <= v <= 20,           False),
+    "ELDER_GIVE":             (float, lambda v: 0.1 <= v <= 20,           False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
