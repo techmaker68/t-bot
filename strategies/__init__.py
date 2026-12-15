@@ -38,6 +38,7 @@ from .trend_rider import TrendRider
 from .supertrend_ai import SupertrendAI
 from .supertrend_ai_v2 import SupertrendAIv2
 from .supertrend_ai_v3 import SupertrendAIv3
+from .signal_forge import SignalForge
 from .martingale_grid import MartingaleGrid
 from .escalating_basket import EscalatingBasket
 from .ma200_retest import MA200Retest
@@ -78,6 +79,7 @@ _STRATEGY_CLASSES = {
     SupertrendAI.key: SupertrendAI,
     SupertrendAIv2.key: SupertrendAIv2,
     SupertrendAIv3.key: SupertrendAIv3,
+    SignalForge.key: SignalForge,
     MartingaleGrid.key: MartingaleGrid,
     EscalatingBasket.key: EscalatingBasket,
     MA200Retest.key: MA200Retest,

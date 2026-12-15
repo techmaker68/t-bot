@@ -308,6 +308,15 @@ STAIV3_TIER3_ARM      = 2.0     # ratchet ARM ($) for these weak-tier trades (ti
 STAIV3_TIER3_GIVEBACK = 2.0     # ratchet GIVE-BACK ($) for weak-tier trades. The hard stop is shared.
 
 
+# --- Signal Forge (Thu/Fri trend confluence) ---------------------------------------
+# Strategy 'signal_forge' only. The day-of-week ENTRY filter: when True (default), the
+# strategy only OPENS on Thursday & Friday (UTC) — the validated late-week edge (Thu/Fri
+# were positive in both walk-forward halves, PF ~1.3; Mon–Wed were a consistent drag).
+# False = trade all days (weaker, ~PF 1.06). The filter periods and ATR exit multipliers
+# are fixed in the strategy (tuned together — not exposed as knobs). DEMO / forward-test.
+SIGNAL_FORGE_THU_FRI_ONLY = True
+
+
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
 # reaches prev_high + i·PERC% and its LOW reaches prev_low - i·PERC%, for levels i=0..LEVELS-1.
@@ -670,6 +679,8 @@ _EDITABLE = {
     "STAIV3_TIER3_STR_MIN":   (int,   lambda v: 0 <= v <= 10,             False),
     "STAIV3_TIER3_ARM":       (float, lambda v: 0 <= v <= 1000,           False),
     "STAIV3_TIER3_GIVEBACK":  (float, lambda v: 0 <= v <= 1000,           False),
+    # Signal Forge: day-of-week entry filter (True = Thu/Fri only; signal_forge only).
+    "SIGNAL_FORGE_THU_FRI_ONLY": (bool, lambda v: True,                   False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
