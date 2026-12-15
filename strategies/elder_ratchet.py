@@ -2,36 +2,36 @@
 Strategy — "Elder Ratchet Ride (flip + lock)"
 
 A single-position, always-in TREND FLIP whose ENTRY is the LuxAlgo "Elder SafeZone
-Stop" AUTO stop-and-reverse, and whose EXIT is a RATCHET LOCK (arm + give-back) on top
-of the Elder flip. This is the config session-research turned up on gold:
+Stop" AUTO stop-and-reverse, and whose EXIT is a RATCHET LOCK (arm + give-back).
 
-  ENTRY (Elder SafeZone AUTO, on completed M5 bars):
+  ENTRY (Elder SafeZone AUTO, on M5):
     • Long trail  = prevLow  - k * avg(adverse penetration over LEN bars, penetrating-
-                    bars-only), ratcheting UP (never lowered).
-    • Short trail = prevHigh + k * avg(upside penetration), ratcheting DOWN.
-    • FLIP: when the bar CLOSE crosses the active trail, flip direction (close the old
-      side, open the opposite). Always-in. Entry is taken ON a flip (one per flip).
+                    bars-only), ratcheting UP; short mirrors.
+    • FLIP when price crosses the active trail → flip direction (close old, open opposite).
+      Two trigger modes (ELDER_INTRABAR):
+        - OFF (default): CONFIRMED-CLOSE — flip only when a COMPLETED M5 bar closes
+          through the trail (non-repainting; enter on the next cycle).
+        - ON: INTRABAR — flip the moment the LIVE price crosses the trail (the trail
+          level itself is still a stable completed-bar value, so this is an earlier
+          entry at a better price, NOT a repainting signal). Runs on the ~1s engine loop.
 
-  EXIT (RATCHET LOCK, ATR(14) price units — manages its own, NOT the dashboard basket):
-    • Ride UNTRAILED until the trade is +ARM x ATR in profit (give the trend room early).
-    • Then lock a stop GIVE x ATR behind the best price, ratcheting (never loosens) — so
-      once a ride is meaningfully green it is progressively protected, locking in at
-      least (ARM - GIVE) x ATR.
-    • Also exits on the opposite Elder flip (the reverse), whichever comes first.
-  The ratchet lock is the lever: it banks the give-back that Elder's LATE flip exit would
-  otherwise forfeit (the flip only fires after price has already reversed through the
-  trail). A plain from-entry chandelier trail HURTS (caps the fat tail); the arm-then-lock
-  helps here precisely because Elder's native exit is leaky.
+  EXIT (RATCHET LOCK, ATR14 price units — manages its own, NOT the dashboard basket):
+    • Ride UNTRAILED until +ARM × ATR in profit, then lock GIVE × ATR behind the peak
+      (ratcheting). Also reverses on the opposite flip.
 
-VALIDATION (session research, XAUUSD 0.01 lot, 120d real-tick replay with spread):
-  All-days, k 3.0, arm 3.0 / give 1.5 ATR = net ≈ +$633, PF ≈ 1.11, positive in BOTH
-  walk-forward halves. HONEST CAVEAT: the 4-quarter stress was only 3/4 with the most
-  recent quarter carrying it — the edge is RECENCY-LEANING and the entry is an edgeless
-  always-in flip harvesting give-back. PROMISING, NOT PROVEN. DEMO / forward-test ONLY,
-  do NOT scale lots; weaker / unproven vs the Signal Forge Thu/Fri edge.
+  DAY FILTER (ELDER_THU_FRI_ONLY, default False = all days): when True, only ENTER on
+    Thursday & Friday (UTC).
 
-CONFIG knobs (default to the validated values): ELDER_K, ELDER_LEN, ELDER_ARM, ELDER_GIVE.
+VALIDATION (120d XAUUSDm real-tick replay, 0.01 lot, k 3.0 / arm 3.0 / give 1.5):
+  All-days CLOSE ≈ +$633 PF 1.11 (3/4 quarters); INTRABAR ≈ +$688 PF 1.10 (4/4 quarters,
+  lower drawdown) in a per-TICK sim — but the live loop acts once/second, so the real
+  intrabar edge may be smaller. PROMISING, NOT PROVEN — recency-leaning, edgeless flip
+  entry. DEMO / forward-test ONLY, do NOT scale lots; weaker/unproven vs Signal Forge.
+
+CONFIG: ELDER_K, ELDER_LEN, ELDER_ARM, ELDER_GIVE, ELDER_INTRABAR (bool), ELDER_THU_FRI_ONLY (bool).
 """
+
+import datetime
 
 from .grid_basket_scalp import GridBasketScalp
 from .base import Decision
@@ -44,9 +44,9 @@ class ElderRatchet(GridBasketScalp):
     description = ("Always-in trend flip: enter on the LuxAlgo Elder SafeZone AUTO "
                   "stop-and-reverse (M5), ride with a RATCHET LOCK (untrailed until "
                   "+ARM×ATR, then lock GIVE×ATR behind the peak) and reverse on the "
-                  "opposite flip. All days / all hours. Promising but UNPROVEN "
-                  "(recency-leaning, edgeless flip entry) — demo / forward-test only, "
-                  "do not scale lots.")
+                  "opposite flip. Optional intrabar entry + Thu/Fri filter. Promising but "
+                  "UNPROVEN (recency-leaning, edgeless flip entry) — demo / forward-test "
+                  "only, do not scale lots.")
 
     # ── single position, always-in reverse (override the GridBasketScalp parent) ──
     max_trades       = 1
@@ -58,31 +58,45 @@ class ElderRatchet(GridBasketScalp):
     # ── fixed structure ──
     TF       = "M5"
     ATR_LEN  = 14
-    NEED     = 400         # completed M5 bars pulled (ample warmup for the flip state machine)
+    NEED     = 400
     NEED_MIN = 120
+    THU_FRI  = (3, 4)      # UTC weekday indices (Mon=0)
 
     def __init__(self, config):
         super().__init__(config)
-        self._acted_flip_bar = None    # bar time of the flip we last OPENED on (survives a reverse)
+        self._acted_flip_bar = None    # CLOSE mode: bar time of the flip we last OPENED on
+        # intrabar persistent Elder state
+        self._edir = None              # our live Elder direction (+1/-1/0)
+        self._etrail = None            # our live trail level
+        self._ebar = None              # last completed bar we ratcheted for
+        self._acted_run = False        # True once we've opened (or skipped) the current flip run
         self._reset_pos()
 
     def _reset_pos(self):
-        self._entry_atr = None         # ATR at entry, in price units (for arm / give-back)
-        self._peak = None              # best price reached since entry
+        self._entry_atr = None         # ATR at entry (price units)
+        self._peak = None              # best price since entry
 
-    # ── knobs (default to the validated config) ──
+    # ── knobs ──
     def _k(self):    return max(0.1, float(getattr(self.config, "ELDER_K", 3.0) or 3.0))
     def _len(self):  return max(2, int(getattr(self.config, "ELDER_LEN", 20) or 20))
     def _arm(self):  return max(0.1, float(getattr(self.config, "ELDER_ARM", 3.0) or 3.0))
     def _give(self): return max(0.1, float(getattr(self.config, "ELDER_GIVE", 1.5) or 1.5))
+    def _intrabar(self):     return bool(getattr(self.config, "ELDER_INTRABAR", False))
+    def _thu_fri_only(self): return bool(getattr(self.config, "ELDER_THU_FRI_ONLY", False))
+
+    def _is_thu_fri(self, ctx):
+        t = getattr(getattr(ctx, "tick", None), "time", None)
+        if t is None:
+            return True                # fail-open if no tick time
+        return datetime.datetime.utcfromtimestamp(int(t)).weekday() in self.THU_FRI
 
     # ── Elder SafeZone AUTO state machine over the completed-bar window ──
     def _elder(self, ctx):
-        """Returns (dir_now, dir_prev, flip_bar_time, atr_now). dir in {+1,-1,0}; flip_bar_time
-        is the last completed bar's time IFF a flip printed on it, else None. No look-ahead."""
+        """Returns (dir_now, dir_prev, flip_bar, atr, trail_now, longRaw_last, shortRaw_last,
+        last_bar_time). CLOSE-triggered state. No look-ahead (completed bars only)."""
         bars = ctx.bars_at(self.TF, self.NEED)
         if not bars or len(bars) < self.NEED_MIN:
-            return (0, 0, None, None)
+            return (0, 0, None, None, None, None, None, None)
         H = [b["high"] for b in bars]; L = [b["low"] for b in bars]
         C = [b["close"] for b in bars]; T = [b["time"] for b in bars]
         n = len(C); length = self._len(); k = self._k()
@@ -91,7 +105,6 @@ class ElderRatchet(GridBasketScalp):
         for i in range(1, n):
             penL[i] = L[i - 1] - L[i] if L[i - 1] > L[i] else 0.0
             penS[i] = H[i] - H[i - 1] if H[i] > H[i - 1] else 0.0
-        # rolling avg over last `length` bars, penetrating-bars-only, hold previous when none
         avgL = [None] * n; avgS = [None] * n; heldL = heldS = None
         for i in range(n):
             lo = i - length + 1
@@ -105,6 +118,7 @@ class ElderRatchet(GridBasketScalp):
             avgL[i] = heldL; avgS[i] = heldS
 
         direction = 0; trail = None; dirs = [0] * n
+        longRaw = shortRaw = None
         for i in range(1, n):
             longRaw  = (L[i - 1] - k * avgL[i]) if avgL[i] is not None else None
             shortRaw = (H[i - 1] + k * avgS[i]) if avgS[i] is not None else None
@@ -127,47 +141,57 @@ class ElderRatchet(GridBasketScalp):
         dir_now = dirs[-1]; dir_prev = dirs[-2]
         flip_bar = T[-1] if (dir_now != dir_prev and dir_now != 0) else None
         atr_now = self._atr_from_bars(bars, self.ATR_LEN)
-        return (dir_now, dir_prev, flip_bar, atr_now)
+        return (dir_now, dir_prev, flip_bar, atr_now, trail, longRaw, shortRaw, T[-1])
 
     def signal(self, ctx):
+        if self._intrabar() and self._edir:
+            return "BUY" if self._edir > 0 else "SELL"
         d = self._elder(ctx)[0]
         return "BUY" if d > 0 else "SELL" if d < 0 else None
 
+    # ── ratchet-lock exit shared by both modes (returns a CLOSE Decision or None) ──
+    def _ratchet_exit(self, ctx, d, entry, atr):
+        arm = self._arm(); give = self._give()
+        if d > 0:
+            px = ctx.bid
+            if px > self._peak: self._peak = px
+            if (self._peak - entry) >= arm * atr and px <= self._peak - give * atr:
+                self._reset_pos(); return Decision.close("ratchet lock")
+        else:
+            px = ctx.ask
+            if px < self._peak: self._peak = px
+            if (entry - self._peak) >= arm * atr and px >= self._peak + give * atr:
+                self._reset_pos(); return Decision.close("ratchet lock")
+        return None
+
+    def _open_dir(self, ctx, direction):
+        """Apply the Thu/Fri gate, then open (or hold off-day)."""
+        if self._thu_fri_only() and not self._is_thu_fri(ctx):
+            return Decision.hold("off-day (Thu/Fri only)"), False
+        return Decision.open("BUY" if direction > 0 else "SELL", self.lot_for(1)), True
+
     # ── main loop ──
     def evaluate(self, ctx):
-        dir_now, dir_prev, flip_bar, atr_now = self._elder(ctx)
+        dir_now, dir_prev, flip_bar, atr_now, trail_now, longRaw, shortRaw, lb = self._elder(ctx)
+        if self._intrabar():
+            return self._eval_intrabar(ctx, dir_now, atr_now, trail_now, longRaw, shortRaw, lb)
+        return self._eval_close(ctx, dir_now, flip_bar, atr_now)
 
-        # ----- manage an open ride -----
+    # ---- CONFIRMED-CLOSE mode (default) ----
+    def _eval_close(self, ctx, dir_now, flip_bar, atr_now):
         if ctx.count:
             d = 1 if ctx.direction == "BUY" else -1
             entry = float(ctx.positions[0].price_open)
-            if self._entry_atr is None:            # first manage cycle for this position
+            if self._entry_atr is None:
                 if atr_now is None or atr_now <= 0:
                     return Decision.hold("ATR warming up")
-                self._entry_atr = atr_now
-                self._peak = entry
-            atr = self._entry_atr; arm = self._arm(); give = self._give()
-
-            # 1) opposite Elder flip -> close (the reverse opens next cycle)
+                self._entry_atr = atr_now; self._peak = entry
             if dir_now != 0 and dir_now != d:
-                self._reset_pos()
-                return Decision.close("elder flip")
-
-            # 2) ratchet lock: untrailed until +arm*ATR, then lock give*ATR behind the peak
-            if d > 0:
-                px = ctx.bid
-                if px > self._peak: self._peak = px
-                if (self._peak - entry) >= arm * atr and px <= self._peak - give * atr:
-                    self._reset_pos(); return Decision.close("ratchet lock")
-            else:
-                px = ctx.ask
-                if px < self._peak: self._peak = px
-                if (entry - self._peak) >= arm * atr and px >= self._peak + give * atr:
-                    self._reset_pos(); return Decision.close("ratchet lock")
-
+                self._reset_pos(); return Decision.close("elder flip")
+            ex = self._ratchet_exit(ctx, d, entry, self._entry_atr)
+            if ex is not None: return ex
             return Decision.hold(f"riding {ctx.direction} {ctx.pnl:+.1f}")
 
-        # ----- flat: enter on a fresh Elder flip -----
         self._reset_pos()
         if dir_now == 0:
             return Decision.hold("Elder warming up")
@@ -176,13 +200,61 @@ class ElderRatchet(GridBasketScalp):
         if self._acted_flip_bar == flip_bar:
             return Decision.hold("already entered this flip")
         self._acted_flip_bar = flip_bar
-        return Decision.open("BUY" if dir_now > 0 else "SELL", self.lot_for(1))
+        dec, opened = self._open_dir(ctx, dir_now)
+        return dec
+
+    # ---- INTRABAR mode ----
+    def _eval_intrabar(self, ctx, cdir, atr_now, ctrail, longRaw, shortRaw, lb):
+        if lb is None or cdir == 0:
+            return Decision.hold("Elder warming up")
+        # warm-start (or after a restart): adopt the committed state, wait for the next flip
+        if self._edir is None:
+            self._edir = cdir; self._etrail = ctrail; self._ebar = lb; self._acted_run = True
+        # bar-close ratchet (once per new completed bar)
+        if lb != self._ebar:
+            self._ebar = lb
+            if self._edir == 1 and longRaw is not None:
+                self._etrail = longRaw if self._etrail is None else max(self._etrail, longRaw)
+            elif self._edir == -1 and shortRaw is not None:
+                self._etrail = shortRaw if self._etrail is None else min(self._etrail, shortRaw)
+        # intrabar flip: the LIVE price crosses the (stable, completed-bar) trail
+        if self._etrail is not None:
+            if self._edir == 1 and ctx.bid < self._etrail:
+                self._edir = -1
+                self._etrail = shortRaw if shortRaw is not None else self._etrail
+                self._acted_run = False
+            elif self._edir == -1 and ctx.ask > self._etrail:
+                self._edir = 1
+                self._etrail = longRaw if longRaw is not None else self._etrail
+                self._acted_run = False
+
+        if ctx.count:
+            d = 1 if ctx.direction == "BUY" else -1
+            entry = float(ctx.positions[0].price_open)
+            if self._entry_atr is None:
+                if atr_now is None or atr_now <= 0:
+                    return Decision.hold("ATR warming up")
+                self._entry_atr = atr_now; self._peak = entry
+            if self._edir != 0 and self._edir != d:
+                self._reset_pos(); return Decision.close("elder flip")
+            ex = self._ratchet_exit(ctx, d, entry, self._entry_atr)
+            if ex is not None: return ex
+            return Decision.hold(f"riding {ctx.direction} {ctx.pnl:+.1f}")
+
+        self._reset_pos()
+        if self._acted_run:
+            return Decision.hold(f"Elder {'BUY' if self._edir > 0 else 'SELL'} — waiting for a flip")
+        dec, opened = self._open_dir(ctx, self._edir)
+        self._acted_run = True             # consume this flip whether we opened or skipped (off-day)
+        return dec
 
     def params(self):
         return {
-            "ENTRY": f"Elder SafeZone AUTO flip (len {self._len()}, k {self._k():g}) on M5 — always-in, enter on each flip",
+            "ENTRY": f"Elder SafeZone AUTO flip (len {self._len()}, k {self._k():g}) on M5 — "
+                     + ("INTRABAR (live price crosses the trail)" if self._intrabar()
+                        else "CONFIRMED-CLOSE (M5 bar close through the trail)"),
             "EXIT": f"ratchet lock: ride untrailed to +{self._arm():g}×ATR14, then lock {self._give():g}×ATR behind the peak; reverse on opposite flip; manages its own exit (NOT the dashboard basket controls)",
-            "DAYS": "ALL days / all hours",
+            "DAYS": "Thu & Fri only (UTC)" if self._thu_fri_only() else "ALL days / all hours",
             "LOT": self.lot_for(1),
             "SAFETY": "demo / forward-test — promising but UNPROVEN (recency-leaning, edgeless flip entry); do NOT scale lots",
         }

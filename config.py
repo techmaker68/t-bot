@@ -328,6 +328,14 @@ ELDER_K    = 3.0
 ELDER_LEN  = 20
 ELDER_ARM  = 3.0
 ELDER_GIVE = 1.5
+# ELDER_INTRABAR: False (default) = flip only when an M5 bar CLOSES through the trail
+# (confirmed, non-repainting). True = flip the moment the LIVE price crosses the trail
+# (earlier entry at a better price; the trail level is still a stable completed-bar value,
+# so it is NOT a repainting signal — runs on the ~1s engine loop). Backtest (per-tick) showed
+# intrabar a bit better (4/4 vs 3/4 quarters, lower DD) but the live 1s loop may narrow it.
+# ELDER_THU_FRI_ONLY: False (default) = trade all days. True = only ENTER on Thu & Fri (UTC).
+ELDER_INTRABAR      = False
+ELDER_THU_FRI_ONLY  = False
 
 
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
@@ -699,6 +707,8 @@ _EDITABLE = {
     "ELDER_LEN":              (int,   lambda v: 2 <= v <= 250,            False),
     "ELDER_ARM":              (float, lambda v: 0.1 <= v <= 20,           False),
     "ELDER_GIVE":             (float, lambda v: 0.1 <= v <= 20,           False),
+    "ELDER_INTRABAR":         (bool,  lambda v: True,                     False),
+    "ELDER_THU_FRI_ONLY":     (bool,  lambda v: True,                     False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
