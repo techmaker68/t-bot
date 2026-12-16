@@ -338,6 +338,19 @@ ELDER_INTRABAR      = False
 ELDER_THU_FRI_ONLY  = False
 
 
+# --- AI Channels Clustering (flip) -------------------------------------------------
+# Strategy 'ai_channels' only. Always-in trend flip on the LuxAlgo "AI Channels
+# (Clustering)" trend state: rolling K-means over the last AICHAN_LEN closes; BUY when an
+# M5 bar closes above the top cluster centroid, SELL below the bottom, reverse on the
+# opposite flip. AICHAN_LEN = clustering window (30 = validated; bigger = longer-term
+# trends). AICHAN_K = number of clusters (5 = validated; more pushes the edges further from
+# price so flips are rarer). NO lock / profit cap / window (those all FAILED out of sample).
+# A real but THIN edge (PF ~1.09 on 3-month OOS, drawdown > profit); DEMO / forward-test
+# only, do NOT scale lots.
+AICHAN_LEN = 30
+AICHAN_K   = 5
+
+
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
 # reaches prev_high + i·PERC% and its LOW reaches prev_low - i·PERC%, for levels i=0..LEVELS-1.
@@ -709,6 +722,9 @@ _EDITABLE = {
     "ELDER_GIVE":             (float, lambda v: 0.1 <= v <= 20,           False),
     "ELDER_INTRABAR":         (bool,  lambda v: True,                     False),
     "ELDER_THU_FRI_ONLY":     (bool,  lambda v: True,                     False),
+    # AI Channels Clustering: K-means window + cluster count (ai_channels only).
+    "AICHAN_LEN":             (int,   lambda v: 5 <= v <= 250,            False),
+    "AICHAN_K":               (int,   lambda v: 3 <= v <= 10,             False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),
