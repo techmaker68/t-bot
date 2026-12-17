@@ -224,6 +224,16 @@ class Strategy:
     macd_signal  = 9
     macd_tf      = "M5"
 
+    # --- OPTIONAL per-strategy CHOP FILTER (trend-quality entry gate; default OFF) --
+    # A strategy opts in by setting `chop_key` to its ON/OFF config flag name (e.g.
+    # "CHOP_AICHAN", a bool) AND `chop_gauge` to the ONE LuxAlgo gauge that helped it in
+    # research ("RWI" or "TQC"). When the flag is True, a NEW OPEN/ADD is only allowed while
+    # that gauge on completed M5 bars says the market is trending (see chop_filter.py); False
+    # = no gate (default). EXITS are never gated; fails OPEN on warm-up. chop_key = None ->
+    # the strategy never gates.
+    chop_key   = None
+    chop_gauge = None   # "RWI" | "TQC" — which gauge this strategy uses when its flag is ON
+
     # Bar-timeframe -> seconds, for the entries-on-new-bar gate.
     _TF_SECONDS = {"M1": 60, "M3": 180, "M5": 300, "M15": 900, "M30": 1800, "H1": 3600}
 
@@ -273,6 +283,12 @@ class Strategy:
                 return Decision.hold("MACD not bullish yet")
             if d.direction == "SELL" and h >= 0:
                 return Decision.hold("MACD not bearish yet")
+        # --- CHOP FILTER: optional per-strategy trend-quality gate (default OFF) -
+        mode = self._chop_mode()
+        if mode != "OFF":
+            from .chop_filter import allows
+            if not allows(ctx, mode, self.config):
+                return Decision.hold(f"chop filter ({mode}): ranging")
         # --- HYBRID CADENCE: filters pass -> enter only on a NEW bar -------------
         if getattr(self, "entries_on_new_bar_only", False) and not new_bar:
             return Decision.hold(f"trend OK — waiting for {self.entry_bar_tf} bar close")
@@ -287,6 +303,14 @@ class Strategy:
         prev = getattr(self, "_last_entry_bar", None)
         self._last_entry_bar = cur
         return cur != prev
+
+    def _chop_mode(self):
+        """The active chop-filter gauge: "RWI"/"TQC" when this strategy's ON/OFF config flag
+        (named by `chop_key`) is True, else "OFF". Strategies without chop_key never gate."""
+        k = getattr(self, "chop_key", None)
+        if not k or not getattr(self.config, k, False):
+            return "OFF"
+        return str(getattr(self, "chop_gauge", None) or "OFF").upper()
 
     def _macd_hist(self, ctx):
         """MACD histogram (macd line - signal) on macd_tf from completed bars.

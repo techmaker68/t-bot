@@ -46,6 +46,8 @@ class AIChannels(GridBasketScalp):
     max_trades       = 1
     burst_open       = 0
     manages_own_grid = True
+    chop_key         = "CHOP_AICHAN"   # optional trend-quality entry gate (ON/OFF, default OFF)
+    chop_gauge       = "RWI"           # uses Random Walk Index (the gauge that helped in research)
     new_basket_delay = 0.0
     hedge            = False
 

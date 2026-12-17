@@ -351,6 +351,23 @@ AICHAN_LEN = 30
 AICHAN_K   = 5
 
 
+# --- Chop filter (OPTIONAL per-strategy trend-quality entry gate; default OFF) ------
+# A simple ON/OFF per-strategy switch. When ON, a NEW ENTRY is only taken while the LuxAlgo
+# trend-quality gauge (measured on completed M5 bars) says the market is trending, so the
+# strategy sits out chop. Each strategy uses the ONE gauge that helped it in 120d real-tick
+# research (hard-wired, not a choice — less confusion):
+#   AI Channels -> RWI (Random Walk Index >= CHOP_RWI_MIN): keeps ~94% of profit, ~halves drawdown, fixes the Oct chop
+#   Elder       -> RWI: risk-adjusted — PF up, drawdown ~halved (costs ~23% of profit)
+#   Mamba       -> TQC (Trend-quality Composite >= CHOP_TQC_MIN): turned a net loser positive
+# EXITS are NEVER gated. The already-filtered strategies (ST-AI v3/v2, Signal Forge) are not
+# wired (the gate HURT them). See strategies/chop_filter.py. Demo / forward-test only.
+CHOP_AICHAN  = False     # AI Channels Clustering chop filter (RWI): True = on, False = off
+CHOP_ELDER   = False     # Elder Ratchet Ride chop filter (RWI):     True = on, False = off
+CHOP_MAMBA   = False     # Mamba 1-min Breakout chop filter (TQC):   True = on, False = off
+CHOP_RWI_MIN = 1.0       # RWI trend threshold (indicator default 1.0; higher = stricter)
+CHOP_TQC_MIN = 55.0      # Trend-quality Composite min score, 0-100 (55 = validated for gold M5)
+
+
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
 # Historical conditional odds: given the last candle's colour, how often the NEXT candle's HIGH
 # reaches prev_high + i·PERC% and its LOW reaches prev_low - i·PERC%, for levels i=0..LEVELS-1.
@@ -725,6 +742,12 @@ _EDITABLE = {
     # AI Channels Clustering: K-means window + cluster count (ai_channels only).
     "AICHAN_LEN":             (int,   lambda v: 5 <= v <= 250,            False),
     "AICHAN_K":               (int,   lambda v: 3 <= v <= 10,             False),
+    # Chop filter: optional per-strategy trend-quality entry gate ON/OFF + shared thresholds.
+    "CHOP_AICHAN":            (bool,  lambda v: True,                     False),
+    "CHOP_ELDER":             (bool,  lambda v: True,                     False),
+    "CHOP_MAMBA":             (bool,  lambda v: True,                     False),
+    "CHOP_RWI_MIN":           (float, lambda v: 0.1 <= v <= 5.0,          False),
+    "CHOP_TQC_MIN":           (float, lambda v: 0.0 <= v <= 100.0,        False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.
     "BRKPROB_ENABLED":        (bool,  lambda v: True,                     False),
     "BRKPROB_TF":             (str,   lambda v: v in ("M1","M5","M15","M30","H1"), False),

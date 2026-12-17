@@ -38,6 +38,8 @@ class MambaBreakout(GridBasketScalp):
     burst_open = 0
     base_lot = None            # None -> config.LOT (0.01)
     basket_stop = -1e9         # no baked basket stop; this strategy manages its own price stop
+    chop_key = "CHOP_MAMBA"    # optional trend-quality entry gate (ON/OFF, default OFF)
+    chop_gauge = "TQC"         # uses Trend-quality Composite (the gauge that turned it positive in research)
     description = ("Mechanized 1-min breakout: 5m trend bias + 1m prior-K breakout entry, "
                    "tight ATR stop, and a SELECTABLE exit (RR target / ride to opposite "
                    "breakout / both). Positive-skew but a breakeven ceiling in testing — "
