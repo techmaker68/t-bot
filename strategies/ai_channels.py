@@ -61,10 +61,51 @@ class AIChannels(GridBasketScalp):
         self._flip_bar_t = None    # time of the bar on which os last changed
         self._proc_bar_t = None    # newest completed bar already folded into os
         self._acted_flip_bar = None  # bar time of the flip we last OPENED on
+        self._reset_nrtr()
 
     # ── knobs ──
     def _len(self): return max(5, int(getattr(self.config, "AICHAN_LEN", 30) or 30))
     def _K(self):   return min(10, max(3, int(getattr(self.config, "AICHAN_K", 5) or 5)))
+
+    # ── optional NRTR trailing-stop exit (default OFF) ──
+    # When ON, the open ride also exits if price crosses a ratcheting ATR trail (chandelier:
+    # trail = running-extreme −/+ ATR(at entry) × AICHAN_NRTR_MULT), in ADDITION to the channel
+    # flip — whichever comes first. Gives this otherwise stop-less strategy a stop. 120d real-tick:
+    # ON ~halves drawdown; stacked with the RWI chop filter it lifts PF to ~1.18 (slightly less net
+    # than RWI alone — the two are partly redundant). Demo only.
+    def _nrtr_on(self):   return bool(getattr(self.config, "AICHAN_NRTR", False))
+    def _nrtr_mult(self): return max(0.5, float(getattr(self.config, "AICHAN_NRTR_MULT", 3.5) or 3.5))
+
+    def _reset_nrtr(self):
+        self._nrtr_off = None      # ATR(at entry) × mult, fixed for the position
+        self._nrtr_ext = None      # best price since entry (max bid long / min ask short)
+        self._nrtr_trail = None    # current ratcheting trail level
+
+    def _nrtr_check(self, ctx, d):
+        """Return a CLOSE Decision if the NRTR trailing stop is crossed, else None.
+        Arms the offset from ATR14 at entry (fixed), then ratchets the trail with the extreme."""
+        if self._nrtr_off is None:                 # arm once, at/after entry
+            bars = ctx.bars_at(self.TF, 40)
+            atr = self._atr_from_bars(bars, 14) if bars else None
+            if not atr or atr <= 0:
+                return None                        # ATR not ready → no stop this cycle
+            entry = float(ctx.positions[0].price_open)
+            self._nrtr_off = atr * self._nrtr_mult()
+            self._nrtr_ext = entry
+            self._nrtr_trail = (entry - self._nrtr_off) if d > 0 else (entry + self._nrtr_off)
+        if d > 0:
+            px = ctx.bid
+            if px > self._nrtr_ext: self._nrtr_ext = px
+            self._nrtr_trail = max(self._nrtr_trail, self._nrtr_ext - self._nrtr_off)
+            if px <= self._nrtr_trail:
+                self._reset_nrtr(); return Decision.close("NRTR trail")
+        else:
+            px = ctx.ask
+            if px < self._nrtr_ext: self._nrtr_ext = px
+            self._nrtr_trail = min(self._nrtr_trail, self._nrtr_ext + self._nrtr_off)
+            if px >= self._nrtr_trail:
+                self._reset_nrtr(); return Decision.close("NRTR trail")
+        return None
 
     # ── faithful 1-D K-means over a window (Pine percentile seeds, sorted centroids) ──
     @staticmethod
@@ -146,12 +187,18 @@ class AIChannels(GridBasketScalp):
 
         if ctx.count:                               # in a position
             d = 1 if ctx.direction == "BUY" else -1
+            if self._nrtr_on():                     # optional trailing-stop exit (risk control first)
+                ex = self._nrtr_check(ctx, d)
+                if ex is not None:
+                    return ex
             if dir_now != d:
+                self._reset_nrtr()
                 return Decision.close("channel flip")
             return Decision.hold(f"riding {ctx.direction} {ctx.pnl:+.1f}")
 
         # flat → open on any flip we haven't acted on yet (so a reverse fires on the next
         # cycle whether that is the same bar (live 1s loop) or the next bar (bar backtest)).
+        self._reset_nrtr()
         if flip_bar is None:
             return Decision.hold(f"AI Channels {'BUY' if dir_now > 0 else 'SELL'} — waiting for a flip")
         if self._acted_flip_bar == flip_bar:
@@ -163,8 +210,10 @@ class AIChannels(GridBasketScalp):
         return {
             "ENTRY": f"AI Channels K-means os-flip (M5): BUY when close breaks above the top "
                      f"cluster centroid, SELL below the bottom (window {self._len()}, K {self._K()})",
-            "EXIT": "reverse on the opposite flip only — NO lock, NO profit cap, NO window "
-                    "(the raw positive-skew ride that survived 3-month OOS)",
+            "EXIT": ("reverse on the opposite flip" + (
+                     f" OR NRTR trailing stop ({self._nrtr_mult():g}×ATR14, ratcheting)" if self._nrtr_on()
+                     else " only — NO lock/cap/window (raw positive-skew ride that survived 3-month OOS; "
+                          "optional NRTR trailing stop available, currently OFF)")),
             "DAYS": "ALL days / all hours",
             "LOT": self.lot_for(1),
             "SAFETY": "demo / forward-test — THIN edge (PF ~1.09 on 3-month OOS, drawdown > "

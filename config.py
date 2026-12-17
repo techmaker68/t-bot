@@ -349,6 +349,12 @@ ELDER_THU_FRI_ONLY  = False
 # only, do NOT scale lots.
 AICHAN_LEN = 30
 AICHAN_K   = 5
+# Optional NRTR-style trailing-stop EXIT for AI Channels (default OFF). When ON, the ride also
+# exits if price crosses a ratcheting ATR trail (chandelier: running-extreme −/+ ATR14×MULT),
+# in addition to the channel flip. 120d real-tick: ~halves drawdown; gives this stop-less strategy
+# a stop. (RWI chop filter alone was slightly better on net; this is partly redundant with it.)
+AICHAN_NRTR      = False   # AI Channels trailing-stop exit: True = on, False = off
+AICHAN_NRTR_MULT = 3.5     # trail distance = this × ATR14 at entry (wider = more room, fewer stops)
 
 
 # --- Chop filter (OPTIONAL per-strategy trend-quality entry gate; default OFF) ------
@@ -359,13 +365,16 @@ AICHAN_K   = 5
 #   AI Channels -> RWI (Random Walk Index >= CHOP_RWI_MIN): keeps ~94% of profit, ~halves drawdown, fixes the Oct chop
 #   Elder       -> RWI: risk-adjusted — PF up, drawdown ~halved (costs ~23% of profit)
 #   Mamba       -> TQC (Trend-quality Composite >= CHOP_TQC_MIN): turned a net loser positive
-# EXITS are NEVER gated. The already-filtered strategies (ST-AI v3/v2, Signal Forge) are not
-# wired (the gate HURT them). See strategies/chop_filter.py. Demo / forward-test only.
-CHOP_AICHAN  = False     # AI Channels Clustering chop filter (RWI): True = on, False = off
-CHOP_ELDER   = False     # Elder Ratchet Ride chop filter (RWI):     True = on, False = off
-CHOP_MAMBA   = False     # Mamba 1-min Breakout chop filter (TQC):   True = on, False = off
-CHOP_RWI_MIN = 1.0       # RWI trend threshold (indicator default 1.0; higher = stricter)
-CHOP_TQC_MIN = 55.0      # Trend-quality Composite min score, 0-100 (55 = validated for gold M5)
+#   EMA Pullback SLOW -> RWI: single-leg test flipped it -$55/PF0.97 -> +$82/PF1.06, both halves +
+#       (the +edge only showed at max_trades=1 — set Basket legs = 1 to match it)
+# EXITS are NEVER gated. The already-filtered strategies (ST-AI v3/v2, Signal Forge) and the FAST
+# EMA-pullback (no benefit) are not wired (the gate HURT or didn't help). See strategies/chop_filter.py.
+CHOP_AICHAN        = False  # AI Channels Clustering chop filter (RWI): True = on, False = off
+CHOP_ELDER         = False  # Elder Ratchet Ride chop filter (RWI):     True = on, False = off
+CHOP_MAMBA         = False  # Mamba 1-min Breakout chop filter (TQC):   True = on, False = off
+CHOP_PULLBACK_SLOW = False  # EMA Pullback SLOW chop filter (RWI; +edge only at max_trades=1): on/off
+CHOP_RWI_MIN       = 1.0    # RWI trend threshold (indicator default 1.0; higher = stricter)
+CHOP_TQC_MIN       = 55.0   # Trend-quality Composite min score, 0-100 (55 = validated for gold M5)
 
 
 # ─── Breakout Probability (Zeiierman) — a SHARED tool/indicator, not a strategy ───
@@ -742,10 +751,13 @@ _EDITABLE = {
     # AI Channels Clustering: K-means window + cluster count (ai_channels only).
     "AICHAN_LEN":             (int,   lambda v: 5 <= v <= 250,            False),
     "AICHAN_K":               (int,   lambda v: 3 <= v <= 10,             False),
+    "AICHAN_NRTR":            (bool,  lambda v: True,                     False),
+    "AICHAN_NRTR_MULT":       (float, lambda v: 0.5 <= v <= 10.0,         False),
     # Chop filter: optional per-strategy trend-quality entry gate ON/OFF + shared thresholds.
     "CHOP_AICHAN":            (bool,  lambda v: True,                     False),
     "CHOP_ELDER":             (bool,  lambda v: True,                     False),
     "CHOP_MAMBA":             (bool,  lambda v: True,                     False),
+    "CHOP_PULLBACK_SLOW":     (bool,  lambda v: True,                     False),
     "CHOP_RWI_MIN":           (float, lambda v: 0.1 <= v <= 5.0,          False),
     "CHOP_TQC_MIN":           (float, lambda v: 0.0 <= v <= 100.0,        False),
     # Breakout Probability (shared tool): on/off + timeframe + % step + levels + history.

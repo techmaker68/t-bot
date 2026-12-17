@@ -56,3 +56,11 @@ class BasketScalpEmaPullbackSlow(BasketScalpEmaPullback):
     max_trades = 4           # fewer legs = less heat (parent 6)
 
     # Guards stay ON (inherited): require_room = True, use_rsi = True.
+
+    # --- Optional chop filter (RWI), default OFF ---
+    # 120d real-tick, SINGLE-LEG test: RWI flipped this preset from -$55/PF0.97 to +$82/PF1.06,
+    # positive in BOTH walk-forward halves, drawdown cut ~1/3. The fast parent did NOT benefit, so
+    # only this SLOW preset is wired. NOTE: the +edge showed with ONE trade per basket — to match
+    # it, set Basket legs (max_trades) = 1 as well as turning this ON. Thin edge; demo only.
+    chop_key   = "CHOP_PULLBACK_SLOW"
+    chop_gauge = "RWI"
