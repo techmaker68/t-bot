@@ -411,6 +411,17 @@ class TradingEngine:
         tgt = pt if pt > 0 else base_t
         if tgt is not None:
             self.strategy.profit_target = tgt
+        # Universal basket STOP-LOSS override: config.BASKET_STOP_LOSS (<0) forces the
+        # combined-$ basket stop for ANY strategy, OVERRIDING the stop-control mode set
+        # above (so it works even in "off"/"price" mode). 0 = OFF -> leave the mode-based
+        # stop untouched. Pushed each cycle like the profit-target override.
+        sl = getattr(config, "BASKET_STOP_LOSS", 0) or 0
+        try:
+            sl = float(sl)
+        except (TypeError, ValueError):
+            sl = 0.0
+        if sl < 0:
+            self.strategy.basket_stop = sl
 
     def _price_stop_hit(self, basket_dir, tick, positions):
         """True when mode == price and the market has reached the configured level
@@ -439,21 +450,32 @@ class TradingEngine:
             dollar = (self._basket_stop_default if m == "default"
                       else self._stop_dollar if m == "dollar" else None)
             price = self._stop_price if m == "price" else None
+        # Universal basket stop-loss override (config.BASKET_STOP_LOSS < 0) wins over the
+        # mode, so report it as the effective stop (else the UI would show the mode's value).
+        sl = getattr(config, "BASKET_STOP_LOSS", 0) or 0
+        try:
+            sl = float(sl)
+        except (TypeError, ValueError):
+            sl = 0.0
+        override = sl < 0
+        if override:
+            dollar = sl
+            price = None
         armed = None
-        if m == "price" and price is not None and basket_dir and positions:
+        if not override and m == "price" and price is not None and basket_dir and positions:
             entries = [getattr(p, "price_open", None) for p in positions]
             entries = [e for e in entries if e is not None]
             if entries:
                 avg = sum(entries) / len(entries)
                 armed = (price < avg) if basket_dir == "BUY" else (price > avg)
         return {
-            "basket_stop_mode": m,
+            "basket_stop_mode": ("dollar" if override else m),
             "basket_stop": dollar,
-            "basket_stop_off": (m == "off"),
+            "basket_stop_off": (False if override else (m == "off")),
             "basket_stop_price": price,
             "basket_stop_price_armed": armed,
             "basket_stop_default": self._basket_stop_default,
-            "basket_stop_overridden": (m != "default"),
+            "basket_stop_overridden": (True if override else (m != "default")),
         }
 
     def _read_trend_override(self):

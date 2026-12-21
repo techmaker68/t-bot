@@ -118,6 +118,15 @@ BASKET_STOP = -10.0
 #   "default" -> use the active strategy's built-in basket_stop.
 BASKET_STOP_DEFAULT_MODE = "off"
 
+# UNIVERSAL basket STOP-LOSS override (ACCOUNT dollars, NEGATIVE), dashboard-editable
+# and applied live to EVERY strategy — the loss-side twin of BASKET_PROFIT_TARGET.
+# When combined open P&L <= this, the WHOLE basket is closed. 0 = OFF (the mode-based
+# "stop control" above governs instead, unchanged); any value < 0 forces that hard $
+# stop for whatever strategy is running, OVERRIDING the stop-control mode (so it works
+# even when the stop control is set to "off"). The engine pushes it onto the active
+# strategy each cycle, exactly like BASKET_PROFIT_TARGET.
+BASKET_STOP_LOSS = 0.0
+
 # --- DAILY P&L LIMITS (per instance; each instance tracks its own) ---
 # Once the day's REALIZED P&L (sum of CLOSED baskets since the last reset) reaches
 # DAILY_PROFIT_TARGET, this instance stops opening NEW baskets for the rest of the
@@ -709,6 +718,9 @@ _EDITABLE = {
     "BASKET_BURST":           (int,   lambda v: 0 <= v <= 10,             False),
     # Universal basket profit target ($) for ALL strategies. 0 = strategy default.
     "BASKET_PROFIT_TARGET":   (float, lambda v: 0 <= v <= 1000,          False),
+    # Universal basket STOP-LOSS ($, NEGATIVE) for ALL strategies. 0 = OFF (stop-control
+    # mode governs); < 0 = force that hard $ basket stop, overriding the mode.
+    "BASKET_STOP_LOSS":       (float, lambda v: -100000 <= v <= 0,       False),
     # Recent-range scalp leg count (grid_recent_range_scalp only).
     "RECENT_RANGE_BURST":     (int,   lambda v: 1 <= v <= 12,             False),
     # Trend Rider stop ($, NEGATIVE). The bounded loss at which the single position
