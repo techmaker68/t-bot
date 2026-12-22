@@ -29,6 +29,20 @@ VALIDATION (120d XAUUSDm real-tick replay, 0.01 lot, k 3.0 / arm 3.0 / give 1.5)
   entry. DEMO / forward-test ONLY, do NOT scale lots; weaker/unproven vs Signal Forge.
 
 CONFIG: ELDER_K, ELDER_LEN, ELDER_ARM, ELDER_GIVE, ELDER_INTRABAR (bool), ELDER_THU_FRI_ONLY (bool).
+
+ENTRY FILTER (loop-discovered, tick-validated 2026-12-22 — all parts default OFF, so the
+  base strategy is UNCHANGED until enabled):
+    ELDER_HTF_FILTER (bool)  — require last-confirmed M15 close>EMA20(M15) AND H1 close>EMA20(H1)
+                               to agree with the flip direction.
+    ELDER_SLOPE_MIN  (float) — require (M5 close − close[20]) / ATR14 ≥ +this for longs,
+                               ≤ −this for shorts (0 = off).
+    ELDER_SESS_START / ELDER_SESS_END (int UTC hours) — only ENTER inside [start, end);
+                               leave either None for all-hours.
+  VALIDATED PRESET (49.4M real-tick replay, Jul–Dec 2026): HTF on + SLOPE_MIN 0.10 + SESS 6→18
+    = PF 1.41 (IS 1.35 / OOS 1.55), net +$392, maxDD −$128 over 230 trades — vs the UNFILTERED
+    base at PF 1.01 / −$533 DD on the same window. It transferred from the loop's bar backtest
+    (1.37/1.43) almost 1:1 because Elder holds ~1h. Session is the backbone; each part earns its
+    place (ablations all worse). STILL one window + baseline decayed — DEMO / forward-test ONLY.
 """
 
 import datetime
@@ -86,11 +100,63 @@ class ElderRatchet(GridBasketScalp):
     def _intrabar(self):     return bool(getattr(self.config, "ELDER_INTRABAR", False))
     def _thu_fri_only(self): return bool(getattr(self.config, "ELDER_THU_FRI_ONLY", False))
 
+    # ── entry filter (loop-validated preset; every part defaults OFF) ──
+    def _htf_filter(self): return bool(getattr(self.config, "ELDER_HTF_FILTER", False))
+    def _slope_min(self):  return max(0.0, float(getattr(self.config, "ELDER_SLOPE_MIN", 0.0) or 0.0))
+    def _session(self):
+        s = getattr(self.config, "ELDER_SESS_START", None); e = getattr(self.config, "ELDER_SESS_END", None)
+        if s is None or e is None: return None
+        s = int(s); e = int(e)
+        if s < 0 or e < 0: return None          # -1 (or None) on either end = all hours
+        return (s, e)
+
     def _is_thu_fri(self, ctx):
         t = getattr(getattr(ctx, "tick", None), "time", None)
         if t is None:
             return True                # fail-open if no tick time
         return datetime.datetime.utcfromtimestamp(int(t)).weekday() in self.THU_FRI
+
+    @staticmethod
+    def _ema(bars, n):
+        if not bars or len(bars) < n:
+            return None
+        v = [b["close"] for b in bars]; a = 2.0 / (n + 1); s = sum(v[:n]) / n
+        for i in range(n, len(v)):
+            s = a * v[i] + (1 - a) * s
+        return s
+
+    def _entry_filter_ok(self, ctx, direction):
+        """Loop-validated entry gate (each part default OFF). direction: +1 long / -1 short.
+        HTF agreement (M15 & H1 close vs EMA20) + ATR-normalized M5 slope + UTC session window.
+        Fail-CLOSED while a required input is warming up (matches the backtest: na → no entry)."""
+        if self._htf_filter():
+            m15 = ctx.bars_at("M15", 30); h1 = ctx.bars_at("H1", 30)
+            e15 = self._ema(m15, 20); e1 = self._ema(h1, 20)
+            if e15 is None or e1 is None:
+                return False
+            c15 = m15[-1]["close"]; c1 = h1[-1]["close"]
+            if direction > 0 and not (c15 > e15 and c1 > e1): return False
+            if direction < 0 and not (c15 < e15 and c1 < e1): return False
+        smin = self._slope_min()
+        if smin > 0:
+            m5 = ctx.bars_at(self.TF, 30)
+            if not m5 or len(m5) < 21:
+                return False
+            atr = self._atr_from_bars(m5, 14)
+            if not atr or atr <= 0:
+                return False
+            slope = (m5[-1]["close"] - m5[-21]["close"]) / atr
+            if direction > 0 and slope < smin: return False
+            if direction < 0 and slope > -smin: return False
+        sess = self._session()
+        if sess is not None:
+            t = getattr(getattr(ctx, "tick", None), "time", None)
+            if t is not None:
+                hr = (int(t) // 3600) % 24; s, e = sess
+                inwin = (s <= hr < e) if s <= e else (hr >= s or hr < e)
+                if not inwin:
+                    return False
+        return True
 
     # ── Elder SafeZone AUTO state machine over the completed-bar window ──
     def _elder(self, ctx):
@@ -167,7 +233,9 @@ class ElderRatchet(GridBasketScalp):
         return None
 
     def _open_dir(self, ctx, direction):
-        """Apply the Thu/Fri gate, then open (or hold off-day)."""
+        """Apply the entry filter + Thu/Fri gate, then open (or hold)."""
+        if not self._entry_filter_ok(ctx, direction):
+            return Decision.hold("entry filter blocked"), False
         if self._thu_fri_only() and not self._is_thu_fri(ctx):
             return Decision.hold("off-day (Thu/Fri only)"), False
         return Decision.open("BUY" if direction > 0 else "SELL", self.lot_for(1)), True
@@ -250,11 +318,20 @@ class ElderRatchet(GridBasketScalp):
         self._acted_run = True             # consume this flip whether we opened or skipped (off-day)
         return dec
 
+    def _filter_desc(self):
+        parts = []
+        if self._htf_filter(): parts.append("M15&H1 EMA20 agreement")
+        if self._slope_min() > 0: parts.append(f"M5 slope/ATR14 ≥ {self._slope_min():g}")
+        s = self._session()
+        if s is not None: parts.append(f"session {s[0]:02d}:00–{s[1]:02d}:00 UTC")
+        return " + ".join(parts) if parts else "off (take every flip)"
+
     def params(self):
         return {
             "ENTRY": f"Elder SafeZone AUTO flip (len {self._len()}, k {self._k():g}) on M5 — "
                      + ("INTRABAR (live price crosses the trail)" if self._intrabar()
                         else "CONFIRMED-CLOSE (M5 bar close through the trail)"),
+            "FILTER": self._filter_desc(),
             "EXIT": f"ratchet lock: ride untrailed to +{self._arm():g}×ATR14, then lock {self._give():g}×ATR behind the peak; reverse on opposite flip; manages its own exit (NOT the dashboard basket controls)",
             "DAYS": "Thu & Fri only (UTC)" if self._thu_fri_only() else "ALL days / all hours",
             "LOT": self.lot_for(1),

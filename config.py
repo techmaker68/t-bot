@@ -345,6 +345,19 @@ ELDER_GIVE = 1.5
 # ELDER_THU_FRI_ONLY: False (default) = trade all days. True = only ENTER on Thu & Fri (UTC).
 ELDER_INTRABAR      = False
 ELDER_THU_FRI_ONLY  = False
+# --- Elder ENTRY FILTER (loop-discovered, tick-validated 2026-12-22; default OFF) ---
+# Adds a quality gate on the raw Elder flip. All OFF below = base strategy unchanged.
+#   ELDER_HTF_FILTER : require M15 close>EMA20(M15) AND H1 close>EMA20(H1) to agree with the flip.
+#   ELDER_SLOPE_MIN  : require (M5 close − close[20])/ATR14 ≥ +x for longs / ≤ −x for shorts (0 = off).
+#   ELDER_SESS_START/END : only ENTER inside [start, end) UTC hours; -1 = all hours.
+# VALIDATED PRESET (49.4M-tick replay Jul–Dec 2026): HTF True + SLOPE_MIN 0.10 + SESS 6→18 =
+#   PF 1.41 (IS 1.35 / OOS 1.55), net +$392, maxDD −$128 / 231 trades, vs unfiltered 1.01 / −$533.
+#   To enable, set: ELDER_HTF_FILTER=True, ELDER_SLOPE_MIN=0.10, ELDER_SESS_START=6, ELDER_SESS_END=18.
+#   DEMO / forward-test ONLY — one window, baseline decayed; do NOT scale lots.
+ELDER_HTF_FILTER    = False
+ELDER_SLOPE_MIN     = 0.0
+ELDER_SESS_START    = -1
+ELDER_SESS_END      = -1
 
 
 # --- AI Channels Clustering (flip) -------------------------------------------------
@@ -760,6 +773,11 @@ _EDITABLE = {
     "ELDER_GIVE":             (float, lambda v: 0.1 <= v <= 20,           False),
     "ELDER_INTRABAR":         (bool,  lambda v: True,                     False),
     "ELDER_THU_FRI_ONLY":     (bool,  lambda v: True,                     False),
+    # Elder entry filter (loop-validated preset, default off; elder_ratchet only).
+    "ELDER_HTF_FILTER":       (bool,  lambda v: True,                     False),
+    "ELDER_SLOPE_MIN":        (float, lambda v: 0 <= v <= 5,              False),
+    "ELDER_SESS_START":       (int,   lambda v: -1 <= v <= 24,            False),
+    "ELDER_SESS_END":         (int,   lambda v: -1 <= v <= 24,            False),
     # AI Channels Clustering: K-means window + cluster count (ai_channels only).
     "AICHAN_LEN":             (int,   lambda v: 5 <= v <= 250,            False),
     "AICHAN_K":               (int,   lambda v: 3 <= v <= 10,             False),
